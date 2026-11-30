@@ -31,7 +31,17 @@ import {
 export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPassword, onRegistered }) {
   const { language } = useLanguage();
   const { colors } = useTheme();
-  const { signIn, signUp } = useAuth();
+  const {
+    signIn,
+    signUp,
+    startGoogleSignIn,
+    cancelGoogleSignIn,
+    googleAuthEnabled,
+    googleAuthPending,
+    googleAuthStorageUnavailable,
+    googleAuthCallbackError,
+    clearGoogleAuthCallbackError,
+  } = useAuth();
   const copy = authCopy[language] ?? authCopy.en;
   const styles = useMemo(() => createStyles(colors), [colors]);
   const isRegister = mode === 'register';
@@ -70,6 +80,7 @@ export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPasswor
   const [errors, setErrors] = useState({});
   const [serverError, setServerError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const scrollRef = useRef(null);
   const emailInputRef = useRef(null);
@@ -80,6 +91,13 @@ export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPasswor
   const keyboardTopRef = useRef(null);
   const focusScrollTimerRef = useRef(null);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const authenticationBusy = submitting || googleSubmitting ||
+    Boolean(googleAuthPending && !googleAuthStorageUnavailable);
+  const callbackErrorText = googleAuthCallbackError === 'cancelled'
+    ? copy.googleSignInCancelled
+    : googleAuthCallbackError === 'cleanup'
+      ? copy.googleSignInCleanupError
+      : googleAuthCallbackError ? copy.googleSignInError : '';
 
   function revealFocusedInput() {
     if (Platform.OS !== 'android' || keyboardTopRef.current === null) {
@@ -170,6 +188,7 @@ export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPasswor
 
   async function handleSubmit() {
     setServerError('');
+    clearGoogleAuthCallbackError();
 
     if (!validate()) {
       scrollRef.current?.scrollTo({ y: 0, animated: true });
@@ -213,6 +232,37 @@ export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPasswor
     }
   }
 
+  async function handleGoogleSignIn() {
+    if (!googleAuthEnabled || authenticationBusy) return;
+    Keyboard.dismiss();
+    setServerError('');
+    clearGoogleAuthCallbackError();
+    setGoogleSubmitting(true);
+    try {
+      const { error } = await startGoogleSignIn();
+      if (error) setServerError(copy.googleSignInError);
+    } catch {
+      setServerError(copy.googleSignInError);
+    } finally {
+      setGoogleSubmitting(false);
+    }
+  }
+
+  async function handleCancelGoogleSignIn() {
+    setGoogleSubmitting(true);
+    try {
+      const { error } = await cancelGoogleSignIn();
+      if (!error) clearGoogleAuthCallbackError();
+      setServerError(error
+        ? copy.googleSignInCleanupError
+        : copy.googleSignInCancelled);
+    } catch {
+      setServerError(copy.googleSignInError);
+    } finally {
+      setGoogleSubmitting(false);
+    }
+  }
+
   return (
     <SafeAreaView style={styles.container}>
       <KeyboardAvoidingView
@@ -241,7 +291,7 @@ export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPasswor
           <AuthLanguageSelector />
 
           <View style={styles.card}>
-            <Pressable onPress={onBack} disabled={submitting}>
+              <Pressable onPress={onBack} disabled={authenticationBusy}>
               <Text style={styles.backText}>{"←  "}{copy.back}</Text>
             </Pressable>
 
@@ -254,6 +304,38 @@ export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPasswor
               {isRegister ? authPresentation.registerSubtitle : authPresentation.loginSubtitle}
             </Text>
             <View style={styles.heroDivider} />
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={copy.googleSignIn}
+              accessibilityState={{ disabled: !googleAuthEnabled || authenticationBusy, busy: googleSubmitting }}
+              disabled={!googleAuthEnabled || authenticationBusy}
+              onPress={handleGoogleSignIn}
+              style={({ pressed }) => [
+                styles.googleButton,
+                pressed && googleAuthEnabled && styles.googleButtonPressed,
+                (!googleAuthEnabled || authenticationBusy) && styles.googleButtonDisabled,
+              ]}
+            >
+              <View style={styles.googleButtonContent}>
+                <Image source={require('../../assets/auth/google-signin-icon.png')} style={styles.googleLogo} accessible={false} />
+                <Text style={styles.googleButtonText}>
+                  {googleSubmitting ? copy.googleSignInOpening : googleAuthEnabled ? copy.googleSignIn : copy.googleSignInUnavailable}
+                </Text>
+              </View>
+            </Pressable>
+            {googleAuthPending || googleAuthStorageUnavailable ? (
+              <View style={styles.googlePending}>
+                <Text style={styles.googlePendingText}>
+                  {googleAuthStorageUnavailable ? copy.googleSignInCleanupError : copy.googleSignInWaiting}
+                </Text>
+                <Pressable onPress={handleCancelGoogleSignIn} disabled={googleSubmitting}>
+                  <Text style={styles.googleCancelText}>
+                    {googleAuthStorageUnavailable ? copy.googleSignInCleanupRetry : copy.googleSignInCancel}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
 
             <Text style={styles.label}>{copy.email}</Text>
             <TextInput
@@ -281,7 +363,7 @@ export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPasswor
               autoCorrect={false}
               keyboardType="email-address"
               textContentType="emailAddress"
-              editable={!submitting}
+              editable={!authenticationBusy}
             />
             {errors.email ? <Text style={styles.errorText}>{errors.email}</Text> : null}
 
@@ -301,7 +383,7 @@ export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPasswor
                 secureTextEntry={!showPassword}
                 autoCapitalize="none"
                 autoCorrect={false}
-                editable={!submitting}
+                editable={!authenticationBusy}
               />
               <Pressable
                 onPress={() => setShowPassword((current) => !current)}
@@ -316,7 +398,7 @@ export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPasswor
               <Pressable
                 style={styles.forgotButton}
                 onPress={onForgotPassword}
-                disabled={submitting}
+                disabled={authenticationBusy}
               >
                 <Text style={styles.forgotText}>
                   {language === 'bg'
@@ -408,7 +490,7 @@ export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPasswor
                     secureTextEntry={!showConfirmPassword}
                     autoCapitalize="none"
                     autoCorrect={false}
-                    editable={!submitting}
+                    editable={!authenticationBusy}
                   />
                   <Pressable
                     onPress={() => setShowConfirmPassword((current) => !current)}
@@ -426,14 +508,16 @@ export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPasswor
               </>
             ) : null}
 
-            {serverError ? <Text style={styles.serverError}>{serverError}</Text> : null}
+            {callbackErrorText || serverError
+              ? <Text style={styles.serverError}>{callbackErrorText || serverError}</Text>
+              : null}
 
             {submitting ? (
               <USGProgressBar
                 label={isRegister ? copy.creatingAccount : copy.signingIn}
               />
             ) : (
-              <Pressable style={styles.primaryButton} onPress={handleSubmit}>
+              <Pressable style={styles.primaryButton} onPress={handleSubmit} disabled={authenticationBusy}>
                 <Text style={styles.primaryText}>
                   {isRegister ? copy.createAccount : copy.signIn}
                 </Text>
@@ -444,7 +528,7 @@ export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPasswor
               <Text style={styles.switchPrompt}>
                 {isRegister ? copy.haveAccount : copy.noAccount}
               </Text>
-              <Pressable onPress={onSwitch} disabled={submitting}>
+              <Pressable onPress={onSwitch} disabled={authenticationBusy}>
                 <Text style={styles.switchAction}>
                   {isRegister ? copy.signIn : copy.createAccount}
                 </Text>
@@ -763,6 +847,30 @@ function createStyles(colors) {
       paddingHorizontal: 18,
       marginTop: 22,
     },
+    googleButton: {
+      minHeight: 48,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: '#747775',
+      backgroundColor: '#FFFFFF',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 16,
+      marginTop: 12,
+    },
+    googleButtonContent: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+    googleLogo: { width: 24, height: 24, marginRight: 12 },
+    googleButtonText: {
+      color: '#1F1F1F',
+      fontSize: 14,
+      fontWeight: '600',
+      textAlign: 'center',
+    },
+    googleButtonPressed: { opacity: 0.82 },
+    googleButtonDisabled: { opacity: 0.58 },
+    googlePending: { alignItems: 'center', marginTop: 8 },
+    googlePendingText: { color: colors.textSoft, fontSize: 11, textAlign: 'center', marginBottom: 6 },
+    googleCancelText: { color: colors.gold, fontSize: 11, fontWeight: '800' },
     primaryText: {
       color: colors.background,
       fontSize: 12,

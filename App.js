@@ -20,12 +20,14 @@ import AppNavigator, { getMainTabBarHeight, MAIN_TAB_ROUTES } from './src/naviga
 import { CommunityProvider } from './src/community/CommunityContext';
 import USGIntro3DDirect from './src/components/USGIntro3DDirect';
 import { AppControlProvider } from './src/app/AppControlContext';
-import { AuthProvider, useAuth } from './src/auth/AuthContext';
+import { AuthProvider, isNormalAuthenticatedSession, isPasswordRecoveryUrl, useAuth } from './src/auth/AuthContext';
 import AuthGateway from './src/auth/AuthGateway';
 import AuthSoftUniDemoScreen from './src/auth/AuthSoftUniDemoScreen';
 import USGDialog from './src/components/USGDialog';
 import AuthLoadingScreen from './src/auth/AuthLoadingScreen';
 import AuthResetPasswordScreen from './src/auth/AuthResetPasswordScreen';
+import AuthForgotPasswordScreen from './src/auth/AuthForgotPasswordScreen';
+import { isGoogleAuthCallbackUrl } from './src/auth/googleAuth';
 import AuthSignedInBanner from './src/auth/AuthSignedInBanner';
 import { LanguageProvider, useLanguage } from './src/i18n/LanguageContext';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
@@ -56,7 +58,62 @@ function AppContent() {
   const [completedRecoveryUrl, setCompletedRecoveryUrl] = useState(null);
   const { isDark, colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const { session, loading, signOut } = useAuth();
+  const {
+    session,
+    loading,
+    signOut,
+    recoveryIdentity,
+    recoveryInterrupted,
+    recoveryStorageUnavailable,
+    recoveryVerificationPending,
+    cancelInterruptedRecovery,
+    handleGoogleAuthCallback,
+    reportGoogleAuthCallbackFailure,
+    clearGoogleAuthCallbackError,
+    cancelGoogleSignIn,
+    googleAuthStorageUnavailable,
+    googleAuthCallbackError,
+  } = useAuth();
+  const handledGoogleCallbackRef = useRef(null);
+  const googleCallbackHandlerRef = useRef(handleGoogleAuthCallback);
+  const googleCallbackFailureRef = useRef(reportGoogleAuthCallbackFailure);
+  googleCallbackHandlerRef.current = handleGoogleAuthCallback;
+  googleCallbackFailureRef.current = reportGoogleAuthCallbackFailure;
+  useEffect(() => {
+    if (
+      loading ||
+      !recoveryUrl ||
+      !isGoogleAuthCallbackUrl(recoveryUrl) ||
+      handledGoogleCallbackRef.current === recoveryUrl
+    ) return;
+    handledGoogleCallbackRef.current = recoveryUrl;
+    Promise.resolve()
+      .then(() => googleCallbackHandlerRef.current?.(recoveryUrl))
+      .then((result) => {
+        if (result?.error) {
+          googleCallbackFailureRef.current?.(
+            result.error.name === 'GoogleAuthCancelledError'
+              ? 'cancelled'
+              : result.error.name === 'GoogleAuthCleanupError' ? 'cleanup' : 'error'
+          );
+        }
+      })
+      .catch(() => googleCallbackFailureRef.current?.('error'));
+  }, [loading, recoveryUrl]);
+  const isPasswordRecovery =
+    isPasswordRecoveryUrl(recoveryUrl) &&
+    recoveryUrl !== completedRecoveryUrl;
+  const recoveryQuarantined = Boolean(
+    loading || recoveryIdentity || recoveryInterrupted || recoveryStorageUnavailable || recoveryVerificationPending || isPasswordRecovery
+  );
+  const normalAuthenticatedSession = isNormalAuthenticatedSession({
+    session,
+    loading,
+    recoveryIdentity,
+    recoveryInterrupted,
+    recoveryStorageUnavailable,
+    recoveryVerificationPending: recoveryVerificationPending || isPasswordRecovery,
+  });
   const demoFloatingBottom = MAIN_TAB_ROUTES.includes(currentRouteName)
     ? getMainTabBarHeight(insets.bottom) + 8
     : Math.max(insets.bottom, 8) + 12;
@@ -76,22 +133,61 @@ function AppContent() {
 
   useEffect(() => {
     if (loading) return;
-    if (session?.user?.id) {
+    if (normalAuthenticatedSession) {
       wasSignedInRef.current = true;
       return;
     }
+    if (recoveryQuarantined) return;
     if (!wasSignedInRef.current) return;
     wasSignedInRef.current = false;
     setDemoGuest(false);
     setDemoDestination(null);
     setDemoPanel(false);
     demoViewState.current = { expanded: null, scrollY: 0 };
-  }, [loading, session?.user?.id]);
+  }, [loading, normalAuthenticatedSession, recoveryQuarantined]);
   useEffect(() => {
-    if (otaReloadMatched && !loading && session?.user?.id) setShowIntro(false);
-  }, [otaReloadMatched, loading, session?.user?.id]);
+    if (otaReloadMatched && normalAuthenticatedSession) setShowIntro(false);
+  }, [otaReloadMatched, normalAuthenticatedSession]);
 
   const { language, t } = useLanguage();
+  const authCopyForLanguage = {
+    en: {
+      title: 'Google sign-in',
+      error: 'Google sign-in could not be completed. Try again.',
+      cancelled: 'Google sign-in was cancelled. You can try again.',
+      cleanup: 'Sign-in finished, but local sign-in state needs cleanup. Retry cleanup before another Google sign-in.',
+      retry: 'RETRY CLEANUP',
+      dismiss: 'OK',
+    },
+    bg: {
+      title: 'Вход с Google',
+      error: 'Входът с Google не завърши. Опитай отново.',
+      cancelled: 'Входът с Google беше отказан. Можеш да опиташ отново.',
+      cleanup: 'Входът завърши, но локалното състояние не беше изчистено. Опитай почистването отново преди нов опит с Google.',
+      retry: 'ОПИТАЙ ПОЧИСТВАНЕТО ОТНОВО',
+      dismiss: 'РАЗБРАХ',
+    },
+    it: {
+      title: 'Accesso Google',
+      error: 'Accesso con Google non completato. Riprova.',
+      cancelled: 'Accesso con Google annullato. Puoi riprovare.',
+      cleanup: 'Accesso completato, ma lo stato locale non è stato rimosso. Riprova la pulizia prima di un nuovo accesso Google.',
+      retry: 'RIPROVA LA PULIZIA',
+      dismiss: 'OK',
+    },
+  }[language] || {
+    title: 'Google sign-in',
+    error: 'Google sign-in could not be completed. Try again.',
+    cancelled: 'Google sign-in was cancelled. You can try again.',
+    cleanup: 'Sign-in finished, but local sign-in state needs cleanup. Retry cleanup before another Google sign-in.',
+    retry: 'RETRY CLEANUP',
+    dismiss: 'OK',
+  };
+  const googleCallbackErrorText = googleAuthCallbackError === 'cancelled'
+    ? authCopyForLanguage.cancelled
+    : googleAuthCallbackError === 'cleanup'
+      ? authCopyForLanguage.cleanup
+      : authCopyForLanguage.error;
   const { isStartupProcedureRunning, isUpdatePending, downloadedUpdate } = Updates.useUpdates();
 
   const offerDownloadedUpdate = useCallback((updateId) => {
@@ -151,9 +247,12 @@ function AppContent() {
     }
   }
   useEffect(() => {
-    if (loading) return undefined;
+    if (recoveryQuarantined) {
+      activateCareReminderSession(null);
+      return undefined;
+    }
     let active = true;
-    const userId = session?.user?.id || null;
+    const userId = normalAuthenticatedSession ? session.user.id : null;
     activateCareReminderSession(userId);
     async function synchronize() {
       try {
@@ -166,16 +265,17 @@ function AppContent() {
     }
     synchronize();
     return () => { active = false; };
-  }, [loading, session?.user?.id, language]);
+  }, [recoveryQuarantined, normalAuthenticatedSession, session?.user?.id, language]);
 
   useEffect(() => {
-    if (!session?.user?.id) return undefined;
+    if (!normalAuthenticatedSession) return undefined;
     const userId = session.user.id;
     const subscription = Notifications.addNotificationReceivedListener(notification => {
+      if (!normalAuthenticatedSession) return;
       recordCareNotification(notification, userId).catch(() => {});
     });
     return () => subscription.remove();
-  }, [session?.user?.id]);
+  }, [normalAuthenticatedSession, session?.user?.id]);
 
   const replayIntro = useCallback(() => {
     setShowIntro(true);
@@ -185,10 +285,6 @@ function AppContent() {
     setGuestMode(false);
     setShowIntro(false);
   }, []);
-
-  const isPasswordRecovery =
-    recoveryUrl?.includes('reset-password') &&
-    recoveryUrl !== completedRecoveryUrl;
 
   const navigateDemoFeature = useCallback((destination) => {
     const navigator = demoNavigationRef.current;
@@ -204,29 +300,87 @@ function AppContent() {
   }, []);
 
   useEffect(() => {
-    if (!session || !demoNavigationReady || !demoDestination) return;
+    if (!normalAuthenticatedSession || !session || !demoNavigationReady || !demoDestination) return;
     if (navigateDemoFeature(demoDestination)) setDemoDestination(null);
-  }, [session, demoNavigationReady, demoDestination, navigateDemoFeature]);
+  }, [normalAuthenticatedSession, session, demoNavigationReady, demoDestination, navigateDemoFeature]);
 
   useEffect(() => {
-    if (session && demoAuthTarget) setDemoAuthTarget(null);
-  }, [session, demoAuthTarget]);
+    if (normalAuthenticatedSession && session && demoAuthTarget) setDemoAuthTarget(null);
+  }, [normalAuthenticatedSession, session, demoAuthTarget]);
 
+  if (loading) {
+    return (
+      <AppControlProvider replayIntro={replayIntro} leaveGuestMode={leaveGuestMode}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <AuthLoadingScreen />
+      </AppControlProvider>
+    );
+  }
+  if (recoveryIdentity) {
+    return (
+      <AppControlProvider replayIntro={replayIntro} leaveGuestMode={leaveGuestMode}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <AuthResetPasswordScreen
+          verifiedRecoveryIdentity={recoveryIdentity}
+          onBack={() => {
+            if (isPasswordRecovery) setCompletedRecoveryUrl(recoveryUrl);
+            setShowIntro(false);
+            setGuestMode(false);
+          }}
+          onComplete={() => {
+            if (isPasswordRecovery) setCompletedRecoveryUrl(recoveryUrl);
+            setShowIntro(false);
+            setGuestMode(false);
+          }}
+        />
+      </AppControlProvider>
+    );
+  }
   if (isPasswordRecovery) {
     return (
       <AppControlProvider replayIntro={replayIntro} leaveGuestMode={leaveGuestMode}>
         <StatusBar style={isDark ? 'light' : 'dark'} />
         <AuthResetPasswordScreen
           recoveryUrl={recoveryUrl}
-          onBack={() => {
+          onBack={async () => {
+            if (recoveryInterrupted || recoveryStorageUnavailable) {
+              const { error } = await cancelInterruptedRecovery();
+              if (error) return { error };
+            }
             setCompletedRecoveryUrl(recoveryUrl);
             setShowIntro(false);
             setGuestMode(false);
+            return { error: null };
           }}
           onComplete={() => {
             setCompletedRecoveryUrl(recoveryUrl);
             setShowIntro(false);
             setGuestMode(false);
+          }}
+        />
+      </AppControlProvider>
+    );
+  }
+  if (recoveryVerificationPending) {
+    return (
+      <AppControlProvider replayIntro={replayIntro} leaveGuestMode={leaveGuestMode}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <AuthLoadingScreen />
+      </AppControlProvider>
+    );
+  }
+  if (recoveryInterrupted) {
+    return (
+      <AppControlProvider replayIntro={replayIntro} leaveGuestMode={leaveGuestMode}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <AuthForgotPasswordScreen
+          interrupted
+          storageUnavailable={recoveryStorageUnavailable}
+          onBack={async () => {
+            const { error } = await cancelInterruptedRecovery();
+            if (error) return { error };
+            setShowIntro(false);
+            return { error: null };
           }}
         />
       </AppControlProvider>
@@ -240,7 +394,7 @@ function AppContent() {
       </AppControlProvider>
     );
   }
-  if (showIntro && !(otaReloadMatched && session?.user?.id)) {
+  if (showIntro && !googleAuthCallbackError && !(otaReloadMatched && session?.user?.id)) {
     return (
       <AppControlProvider replayIntro={replayIntro} leaveGuestMode={leaveGuestMode}>
         <StatusBar style="light" />
@@ -263,7 +417,7 @@ function AppContent() {
       <AppControlProvider replayIntro={replayIntro} leaveGuestMode={leaveGuestMode}>
         <StatusBar style={isDark ? 'light' : 'dark'} />
         <AuthGateway
-          initialScreen={demoAuthTarget || (demoGuest ? 'softuni-demo' : 'welcome')}
+          initialScreen={googleAuthCallbackError ? 'login' : demoAuthTarget || (demoGuest ? 'softuni-demo' : 'welcome')}
           onContinueGuest={() => { setDemoDestination(null); setDemoGuest(false); setGuestMode(true); }}
           onOpenDemoKnowledge={() => { setDemoDestination(null); setDemoGuest(true); setGuestMode(true); }}
           onDemoLogin={() => { setDemoDestination(null); setDemoGuest(true); }}
@@ -427,6 +581,21 @@ function AppContent() {
               setDemoAuthPrompt(null);
               setDemoAuthBusy(false);
             }
+          }}
+        />
+        <USGDialog
+          visible={Boolean(googleAuthCallbackError && session?.user?.id)}
+          title={authCopyForLanguage.title}
+          message={googleCallbackErrorText}
+          cancelText={googleAuthStorageUnavailable ? authCopyForLanguage.dismiss : undefined}
+          confirmText={googleAuthStorageUnavailable ? authCopyForLanguage.retry : undefined}
+          singleText={authCopyForLanguage.dismiss}
+          onCancel={clearGoogleAuthCallbackError}
+          onSingleAction={clearGoogleAuthCallbackError}
+          onConfirm={async () => {
+            const result = await cancelGoogleSignIn();
+            if (!result.error) clearGoogleAuthCallbackError();
+            else reportGoogleAuthCallbackFailure('cleanup');
           }}
         />
 

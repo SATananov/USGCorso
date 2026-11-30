@@ -1,0 +1,363 @@
+import React from 'react';
+import { act, renderHook, waitFor } from '@testing-library/react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Linking } from 'react-native';
+import { AuthProvider, useAuth } from '../../src/auth/AuthContext';
+import { supabase } from '../../src/lib/supabase';
+import { createGoogleAuthAttemptId, GOOGLE_AUTH_PENDING_KEY } from '../../src/auth/googleAuth';
+import { authCopy } from '../../src/auth/authCopy';
+
+jest.mock('../../src/lib/supabase', () => {
+  let listener;
+  let session = null;
+  return {
+    supabase: {
+      auth: {
+        getSession: jest.fn(async () => ({ data: { session } })),
+        onAuthStateChange: jest.fn((callback) => {
+          listener = callback;
+          return { data: { subscription: { unsubscribe: jest.fn() } } };
+        }),
+        signInWithPassword: jest.fn(),
+        signUp: jest.fn(),
+        signOut: jest.fn(),
+        resetPasswordForEmail: jest.fn(),
+        updateUser: jest.fn(),
+        verifyOtp: jest.fn(),
+        signInWithOAuth: jest.fn(),
+        exchangeCodeForSession: jest.fn(),
+      },
+    },
+    setMockSession: (value) => { session = value; },
+    emitAuthEvent: (event, value) => listener?.(event, value),
+  };
+});
+
+jest.mock('../../src/auth/googleAuth', () => ({
+  ...jest.requireActual('../../src/auth/googleAuth'),
+  GOOGLE_AUTH_ENABLED: true,
+  createGoogleAuthAttemptId: jest.fn(),
+}));
+
+const { emitAuthEvent, setMockSession } = jest.requireMock('../../src/lib/supabase');
+let attemptCounter = 0;
+
+function makeSession(id = 'google-user') {
+  return {
+    access_token: `${id}-access`,
+    refresh_token: `${id}-refresh`,
+    user: { id, email: `${id}@example.test` },
+  };
+}
+
+function callbackFor(attemptId, code = 'oauth-code') {
+  return `usgcorso://auth/callback?attempt=${attemptId}&code=${code}`;
+}
+
+async function renderAuth() {
+  const wrapper = ({ children }) => <AuthProvider>{children}</AuthProvider>;
+  const rendered = await renderHook(() => useAuth(), { wrapper });
+  await waitFor(() => expect(rendered.result.current.loading).toBe(false));
+  return rendered;
+}
+
+describe('Google OAuth lifecycle through AuthProvider', () => {
+  beforeEach(async () => {
+    attemptCounter = 0;
+    let authSession = null;
+    await AsyncStorage.clear();
+    setMockSession(authSession);
+    supabase.auth.getSession.mockImplementation(async () => ({ data: { session: authSession } }));
+    supabase.auth.signInWithOAuth.mockReset();
+    supabase.auth.exchangeCodeForSession.mockReset();
+    supabase.auth.signInWithPassword.mockClear();
+    supabase.auth.signUp.mockClear();
+    supabase.auth.resetPasswordForEmail.mockClear();
+    jest.spyOn(Linking, 'openURL').mockReset().mockResolvedValue(undefined);
+    createGoogleAuthAttemptId.mockImplementation(() => (++attemptCounter).toString(16).padStart(32, '0'));
+    supabase.auth.signInWithOAuth.mockResolvedValue({
+      data: { url: 'https://auth.example.test/authorize', flowId: 'flow-12345678' },
+      error: null,
+    });
+    supabase.auth.exchangeCodeForSession.mockImplementation(async () => {
+      authSession = makeSession();
+      setMockSession(authSession);
+      emitAuthEvent('SIGNED_IN', authSession);
+      return { data: { session: authSession, user: authSession.user }, error: null };
+    });
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  test('starts a persistent PKCE attempt, opens the URL, and accepts its exact callback once', async () => {
+    const { result } = await renderAuth();
+    let started;
+    await act(async () => { started = await result.current.startGoogleSignIn(); });
+
+    expect(started.error).toBeNull();
+    expect(supabase.auth.signInWithOAuth).toHaveBeenCalledWith({
+      provider: 'google',
+      options: {
+        redirectTo: expect.stringMatching(/^usgcorso:\/\/auth\/callback\?attempt=[a-f0-9]{32}$/),
+        skipBrowserRedirect: true,
+      },
+    });
+    expect(Linking.openURL).toHaveBeenCalledWith('https://auth.example.test/authorize');
+    const pending = JSON.parse(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY));
+    expect(pending).toMatchObject({ flowId: 'flow-12345678' });
+    expect(result.current.googleAuthPending).toEqual(pending);
+
+    let callbackResult;
+    await act(async () => { callbackResult = await result.current.handleGoogleAuthCallback(callbackFor(pending.attemptId)); });
+    expect(callbackResult.error).toBeNull();
+    expect(supabase.auth.exchangeCodeForSession).toHaveBeenCalledWith('oauth-code', { flowId: 'flow-12345678' });
+    expect(result.current.session.user.id).toBe('google-user');
+    expect(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY)).toBeNull();
+
+    let duplicate;
+    await act(async () => { duplicate = await result.current.handleGoogleAuthCallback(callbackFor(pending.attemptId)); });
+    expect(duplicate.error).toBeTruthy();
+    expect(supabase.auth.exchangeCodeForSession).toHaveBeenCalledTimes(1);
+  });
+
+  test('rejects malformed, unsolicited and mismatched callback attempts without exchange', async () => {
+    const { result } = await renderAuth();
+    for (const callback of [
+      'usgcorso://reset-password?attempt=00000000000000000000000000000001&code=abc',
+      'usgcorso://auth/callback?attempt=00000000000000000000000000000001',
+      'usgcorso://auth/callback?attempt=00000000000000000000000000000001&code=abc',
+    ]) {
+      await act(async () => {
+        const response = await result.current.handleGoogleAuthCallback(callback);
+        expect(response.error).toBeTruthy();
+      });
+    }
+    expect(supabase.auth.exchangeCodeForSession).not.toHaveBeenCalled();
+  });
+
+  test('rejects a late callback from a cancelled attempt after a newer retry starts', async () => {
+    const { result } = await renderAuth();
+    await act(async () => { await result.current.startGoogleSignIn(); });
+    const oldAttempt = JSON.parse(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY));
+    await act(async () => { expect((await result.current.cancelGoogleSignIn()).error).toBeNull(); });
+    await act(async () => { await result.current.startGoogleSignIn(); });
+    const newAttempt = JSON.parse(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY));
+    expect(newAttempt.attemptId).not.toBe(oldAttempt.attemptId);
+
+    await act(async () => {
+      expect((await result.current.handleGoogleAuthCallback(callbackFor(oldAttempt.attemptId))).error).toBeTruthy();
+    });
+    expect(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY)).toContain(newAttempt.attemptId);
+    expect(supabase.auth.exchangeCodeForSession).not.toHaveBeenCalled();
+  });
+
+  test('clears a provider cancellation and allows an explicit safe retry', async () => {
+    const { result } = await renderAuth();
+    await act(async () => { await result.current.startGoogleSignIn(); });
+    const pending = JSON.parse(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY));
+    await act(async () => {
+      const response = await result.current.handleGoogleAuthCallback(
+        `usgcorso://auth/callback?attempt=${pending.attemptId}&error=access_denied`
+      );
+      expect(response.error).toBeTruthy();
+    });
+    expect(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY)).toBeNull();
+    await act(async () => { expect((await result.current.startGoogleSignIn()).error).toBeNull(); });
+    expect(supabase.auth.signInWithOAuth).toHaveBeenCalledTimes(2);
+    expect(supabase.auth.exchangeCodeForSession).not.toHaveBeenCalled();
+  });
+
+  test('rejects an expired pending attempt and never exchanges its code', async () => {
+    const attempt = {
+      attemptId: '000000000000000000000000000000aa',
+      flowId: 'flow-expired123',
+      createdAt: Date.now() - 11 * 60 * 1000,
+    };
+    await AsyncStorage.setItem(GOOGLE_AUTH_PENDING_KEY, JSON.stringify(attempt));
+    const { result } = await renderAuth();
+    await act(async () => {
+      expect((await result.current.handleGoogleAuthCallback(callbackFor(attempt.attemptId))).error).toBeTruthy();
+    });
+    expect(supabase.auth.exchangeCodeForSession).not.toHaveBeenCalled();
+    expect(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY)).toBeNull();
+  });
+
+  test('recovers a pending attempt after process restart and handles a cold-start callback', async () => {
+    const attempt = {
+      attemptId: '000000000000000000000000000000bb',
+      flowId: 'flow-cold-start',
+      createdAt: Date.now(),
+    };
+    await AsyncStorage.setItem(GOOGLE_AUTH_PENDING_KEY, JSON.stringify(attempt));
+    const { result } = await renderAuth();
+    expect(result.current.googleAuthPending).toEqual(attempt);
+    await act(async () => {
+      expect((await result.current.handleGoogleAuthCallback(callbackFor(attempt.attemptId))).error).toBeNull();
+    });
+    expect(result.current.session.user.id).toBe('google-user');
+  });
+
+  test('clears pending state if the system browser cannot open', async () => {
+    Linking.openURL.mockRejectedValueOnce(new Error('cannot open'));
+    const { result } = await renderAuth();
+    await act(async () => {
+      expect((await result.current.startGoogleSignIn()).error).toBeTruthy();
+    });
+    expect(result.current.googleAuthPending).toBeNull();
+    expect(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY)).toBeNull();
+  });
+
+  test('blocks concurrent email/password operations while OAuth initiation is in flight', async () => {
+    let resolveOAuth;
+    supabase.auth.signInWithOAuth.mockImplementation(() => new Promise((resolve) => { resolveOAuth = resolve; }));
+    const { result } = await renderAuth();
+    let start;
+    await act(async () => {
+      start = result.current.startGoogleSignIn();
+      await Promise.resolve();
+      const emailLogin = await result.current.signIn('person@example.test', 'Password1!');
+      expect(emailLogin.error).toBeTruthy();
+    });
+    await act(async () => {
+      resolveOAuth({ data: { url: 'https://auth.example.test/authorize', flowId: 'flow-12345678' }, error: null });
+      expect((await start).error).toBeNull();
+    });
+  });
+
+  test('does not cancel a pending flow merely because the app regains focus', async () => {
+    const { result } = await renderAuth();
+    await act(async () => { await result.current.startGoogleSignIn(); });
+    const pending = JSON.parse(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY));
+    expect(result.current.googleAuthPending).toEqual(pending);
+    expect(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY)).not.toBeNull();
+  });
+
+  test('blocks login, registration and recovery requests while OAuth is pending', async () => {
+    const { result } = await renderAuth();
+    await act(async () => { await result.current.startGoogleSignIn(); });
+    await act(async () => {
+      expect((await result.current.signIn('person@example.test', 'Password1!')).error).toBeTruthy();
+      expect((await result.current.signUp('person@example.test', 'Password1!')).error).toBeTruthy();
+      expect((await result.current.requestPasswordReset('person@example.test')).error).toBeTruthy();
+    });
+    expect(supabase.auth.signInWithPassword).not.toHaveBeenCalled();
+    expect(supabase.auth.signUp).not.toHaveBeenCalled();
+    expect(supabase.auth.resetPasswordForEmail).not.toHaveBeenCalled();
+  });
+
+  test('rejects a callback after an unrelated sign-in changes the pending authentication state', async () => {
+    const { result } = await renderAuth();
+    await act(async () => { await result.current.startGoogleSignIn(); });
+    const pending = JSON.parse(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY));
+    const unrelated = makeSession('unrelated-user');
+    await act(async () => { emitAuthEvent('SIGNED_IN', unrelated); });
+    await waitFor(() => expect(result.current.googleAuthPending).toBeNull());
+
+    await act(async () => {
+      expect((await result.current.handleGoogleAuthCallback(callbackFor(pending.attemptId))).error).toBeTruthy();
+    });
+    expect(result.current.session.user.id).toBe('unrelated-user');
+    expect(supabase.auth.exchangeCodeForSession).not.toHaveBeenCalled();
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+  });
+
+  test('does not exchange a callback while recovery quarantine is unresolved', async () => {
+    const attempt = {
+      attemptId: '000000000000000000000000000000cc',
+      flowId: 'flow-quarantine',
+      createdAt: Date.now(),
+    };
+    await AsyncStorage.setItem(GOOGLE_AUTH_PENDING_KEY, JSON.stringify(attempt));
+    await AsyncStorage.setItem('usgcorso.password-recovery.pending.v1', JSON.stringify({ startedAt: Date.now() }));
+    const { result } = await renderAuth();
+    expect(result.current.googleAuthPending).toBeNull();
+    expect(result.current.recoveryInterrupted).toBe(true);
+    await act(async () => {
+      expect((await result.current.handleGoogleAuthCallback(callbackFor(attempt.attemptId))).error).toBeTruthy();
+    });
+    expect(supabase.auth.exchangeCodeForSession).not.toHaveBeenCalled();
+  });
+
+  test('rejects an exchange whose returned identity differs from AuthContext and preserves the current session', async () => {
+    const { result } = await renderAuth();
+    await act(async () => { await result.current.startGoogleSignIn(); });
+    const pending = JSON.parse(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY));
+    const returned = makeSession('oauth-returned-user');
+    const authoritative = makeSession('newer-authoritative-user');
+    supabase.auth.getSession
+      .mockResolvedValueOnce({ data: { session: null } })
+      .mockResolvedValue({ data: { session: authoritative } });
+    supabase.auth.exchangeCodeForSession.mockImplementationOnce(async () => {
+      setMockSession(authoritative);
+      emitAuthEvent('SIGNED_IN', authoritative);
+      return { data: { session: returned, user: returned.user }, error: null };
+    });
+
+    await act(async () => {
+      expect((await result.current.handleGoogleAuthCallback(callbackFor(pending.attemptId))).error).toBeTruthy();
+    });
+    expect(result.current.session.user.id).toBe('newer-authoritative-user');
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+  });
+
+  test('reports failed pending cleanup and permits an explicit retry', async () => {
+    let failRemoval = true;
+    const removeSpy = jest.spyOn(AsyncStorage, 'removeItem').mockImplementation(async (key) => {
+      if (key === GOOGLE_AUTH_PENDING_KEY && failRemoval) {
+        failRemoval = false;
+        throw new Error('storage unavailable');
+      }
+      return AsyncStorage.multiRemove([key]);
+    });
+    const { result } = await renderAuth();
+    await act(async () => { await result.current.startGoogleSignIn(); });
+    const pending = JSON.parse(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY));
+    await act(async () => {
+      const response = await result.current.handleGoogleAuthCallback(callbackFor(pending.attemptId));
+      expect(response.error?.name).toBe('GoogleAuthCleanupError');
+    });
+    expect(result.current.googleAuthStorageUnavailable).toBe(true);
+    expect(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY)).not.toBeNull();
+
+    await act(async () => { expect((await result.current.cancelGoogleSignIn()).error).toBeNull(); });
+    expect(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY)).toBeNull();
+    expect(result.current.googleAuthPending).toBeNull();
+    expect(result.current.googleAuthStorageUnavailable).toBe(false);
+    removeSpy.mockRestore();
+  });
+
+  test('maps callback failures to localized authentication feedback', async () => {
+    const { result } = await renderAuth();
+    for (const [kind, key] of [
+      ['cancelled', 'googleSignInCancelled'],
+      ['cleanup', 'googleSignInCleanupError'],
+      ['error', 'googleSignInError'],
+    ]) {
+      await act(async () => result.current.reportGoogleAuthCallbackFailure(kind));
+      expect(result.current.googleAuthCallbackError).toBe(kind);
+      expect(authCopy.bg[key]).toBeTruthy();
+      expect(authCopy.en[key]).toBeTruthy();
+      expect(authCopy.it[key]).toBeTruthy();
+    }
+  });
+
+  test('refuses to replace an existing authenticated or quarantined identity', async () => {
+    const existingSession = makeSession('existing-user');
+    supabase.auth.getSession.mockResolvedValue({ data: { session: existingSession } });
+    const signedIn = await renderAuth();
+    await act(async () => {
+      expect((await signedIn.result.current.startGoogleSignIn()).error).toBeTruthy();
+    });
+    expect(supabase.auth.signInWithOAuth).not.toHaveBeenCalled();
+
+    signedIn.unmount();
+    await AsyncStorage.clear();
+    await AsyncStorage.setItem('usgcorso.password-recovery.pending.v1', JSON.stringify({ startedAt: Date.now() }));
+    supabase.auth.getSession.mockResolvedValue({ data: { session: null } });
+    const quarantined = await renderAuth();
+    await act(async () => {
+      expect((await quarantined.result.current.startGoogleSignIn()).error).toBeTruthy();
+    });
+    expect(supabase.auth.signInWithOAuth).not.toHaveBeenCalled();
+  });
+});

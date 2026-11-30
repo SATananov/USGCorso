@@ -3,7 +3,7 @@ import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } fr
 import { useFocusEffect } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useAuth } from '../auth/AuthContext';
+import { isNormalAuthenticatedSession, useAuth } from '../auth/AuthContext';
 import { getMyDogs } from '../dogs/dogService';
 import { useLanguage } from '../i18n/LanguageContext';
 import { useTheme } from '../theme/ThemeContext';
@@ -99,7 +99,9 @@ function Dropdown({ label, value, options, expanded, onToggle, onSelect, styles,
 }
 
 export default function CorsoCareRemindersScreen({ navigation, route }) {
-  const { user } = useAuth();
+  const authState = useAuth();
+  const { user } = authState;
+  const normalAuthenticatedSession = isNormalAuthenticatedSession(authState);
   const { language } = useLanguage();
   const { colors } = useTheme();
   const scrollRef = useRef(null);
@@ -121,6 +123,10 @@ export default function CorsoCareRemindersScreen({ navigation, route }) {
   const [form, setForm] = useState(emptyForm);
   const [deleteId, setDeleteId] = useState(null);
   const [message, setMessage] = useState('');
+  const normalSessionRef = useRef(normalAuthenticatedSession);
+  normalSessionRef.current = normalAuthenticatedSession;
+
+  useEffect(() => () => { normalSessionRef.current = false; }, []);
 
   useEffect(() => {
     const parsed = parseDay(route?.params?.careDate);
@@ -136,34 +142,41 @@ export default function CorsoCareRemindersScreen({ navigation, route }) {
 
   useFocusEffect(useCallback(() => {
     let active = true;
-    if (!user?.id) { setDogs([]); setDogId(null); setItems([]); return () => { active = false; }; }
+    if (!normalAuthenticatedSession || !user?.id) {
+      setDogs([]);
+      setDogId(null);
+      setItems([]);
+      return () => { active = false; };
+    }
     getMyDogs(user.id).then(({ data }) => {
-      if (!active) return;
+      if (!active || !normalSessionRef.current) return;
       const list = data || [];
       setDogs(list);
-      reconcileCareReminders({ userId: user.id, dogs: list, language }).catch(() => {});
+      if (normalSessionRef.current) {
+        reconcileCareReminders({ userId: user.id, dogs: list, language }).catch(() => {});
+      }
       const previousIds = pendingQuickAddIds.current;
       const added = previousIds ? list.find(d => !previousIds.has(d.id)) : null;
       pendingQuickAddIds.current = null;
       setDogId(prev => added?.id || (list.some(d => d.id === prev) ? prev : (list[0]?.id || null)));
     }).catch(() => { if (active) setDogs([]); });
     return () => { active = false; };
-  }, [user?.id, language]));
+  }, [normalAuthenticatedSession, user?.id, language]));
 
   useFocusEffect(useCallback(() => {
     let active = true;
     setExpanded(null);
     setMessage('');
-    if (!user?.id || !dogId) { setItems([]); return () => { active = false; }; }
+    if (!normalAuthenticatedSession || !user?.id || !dogId) { setItems([]); return () => { active = false; }; }
     setLoading(true);
     AsyncStorage.getItem(storeKey(user.id)).then(raw => {
-      if (!active) return;
+      if (!active || !normalSessionRef.current) return;
       let all = [];
       try { all = raw ? JSON.parse(raw) : []; } catch { setMessage(w.failed); }
       setItems(Array.isArray(all) ? all.filter(x => x.dogId === dogId) : []);
     }).catch(() => { if (active) setMessage(w.failed); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [user?.id, dogId, w.failed]));
+  }, [normalAuthenticatedSession, user?.id, dogId, w.failed]));
 
   const days = useMemo(() => {
     const offset = (new Date(viewYear, viewMonth, 1).getDay() + 6) % 7;
@@ -219,10 +232,11 @@ export default function CorsoCareRemindersScreen({ navigation, route }) {
     setMessage('');
   }
   async function persist(next, successText) {
-    if (!user?.id || !dogId || busy) return;
+    if (!normalSessionRef.current || !user?.id || !dogId || busy) return;
     setBusy(true);
     try {
       const raw = await AsyncStorage.getItem(storeKey(user.id));
+      if (!normalSessionRef.current) return;
       const all = raw ? JSON.parse(raw) : [];
       if (!Array.isArray(all)) throw new Error('Invalid records');
       const updated = [...all.filter(item => item.dogId !== dogId), ...next];
@@ -235,6 +249,7 @@ export default function CorsoCareRemindersScreen({ navigation, route }) {
       Keyboard.dismiss();
       setMessage(successText);
       try {
+        if (!normalSessionRef.current) return;
         const outcome = await reconcileCareReminders({ userId: user.id, dogs, language, records: updated });
         if (outcome.failed) setMessage(w.reminderFailed);
       } catch {

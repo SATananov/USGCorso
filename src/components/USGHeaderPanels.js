@@ -23,7 +23,6 @@ import { getMyRole } from '../admin/adminService';
 import { accountCopy } from '../auth/accountCopy';
 import { useAuth } from '../auth/AuthContext';
 import { useLanguage } from '../i18n/LanguageContext';
-import { supabase } from '../lib/supabase';
 import { getAvatarPreset } from '../profile/avatarPresets';
 import { profileCopy } from '../profile/profileCopy';
 import { getMyProfile } from '../profile/profileService';
@@ -432,7 +431,7 @@ function confirmReset() {
 }
 
 function AccountPanel({ navigation, onClose }) {
-  const { user, signOut } = useAuth();
+  const { user, signOut, requestPasswordReset } = useAuth();
   const { leaveGuestMode } = useAppControls();
   const { language } = useLanguage();
   const { colors } = useTheme();
@@ -549,9 +548,7 @@ function AccountPanel({ navigation, onClose }) {
     setAccountMessage('');
     setAccountError('');
 
-    const { error: resetError } = await supabase.auth.resetPasswordForEmail(
-      user.email
-    );
+    const { error: resetError } = await requestPasswordReset(user.email);
 
     if (resetError) {
       setAccountError(accountLabels.passwordError + ' ' + resetError.message);
@@ -594,7 +591,12 @@ function AccountPanel({ navigation, onClose }) {
       return;
     }
 
-    await supabase.auth.signOut({ scope: 'local' });
+    const { error: signOutError } = await signOut({ scope: 'local' });
+    if (signOutError) {
+      setDeleteError(accountLabels.dangerDeleteError);
+      setDeleteBusy(false);
+      return;
+    }
     onClose();
   }
 

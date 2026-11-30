@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -18,6 +18,7 @@ import { radius, spacing } from '../styles/usgTheme';
 import { useTheme } from '../theme/ThemeContext';
 import { useAuth } from './AuthContext';
 import AuthLanguageSelector from './AuthLanguageSelector';
+import AuthForgotPasswordScreen from './AuthForgotPasswordScreen';
 import {
   isEmailValid,
   isPasswordValid,
@@ -46,6 +47,8 @@ const copy = {
     success: 'Паролата е променена успешно.',
     error: 'Паролата не можа да бъде променена. Опитай отново.',
     done: 'КЪМ ВХОД',
+    closing: 'Затваряме recovery сесията…',
+    closeError: 'Сесията не беше затворена безопасно. Опитай отново.',
     rules: 'Използвай поне 6 символа, главна и малка буква, цифра и специален символ.',
   },
   en: {
@@ -70,6 +73,8 @@ const copy = {
     success: 'Your password was changed successfully.',
     error: 'The password could not be changed. Try again.',
     done: 'GO TO SIGN IN',
+    closing: 'Closing the recovery session…',
+    closeError: 'The session was not safely closed. Try again.',
     rules: 'Use at least 6 characters with uppercase, lowercase, number and special character.',
   },
   it: {
@@ -94,17 +99,20 @@ const copy = {
     success: 'La password è stata modificata con successo.',
     error: 'Impossibile modificare la password. Riprova.',
     done: 'VAI ALL’ACCESSO',
+    closing: 'Chiusura della sessione di recupero…',
+    closeError: 'La sessione non è stata chiusa in sicurezza. Riprova.',
     rules: 'Usa almeno 6 caratteri con maiuscola, minuscola, numero e carattere speciale.',
   },
 };
 
-export default function AuthResetPasswordScreen({ recoveryUrl, onBack, onComplete }) {
+export default function AuthResetPasswordScreen({ recoveryUrl, verifiedRecoveryIdentity, onBack, onComplete }) {
   const { language } = useLanguage();
   const { colors } = useTheme();
   const {
     recoverSessionFromUrl,
     requestPasswordReset,
     updatePassword,
+    hasVerifiedRecoveryIdentity,
     signOut,
   } = useAuth();
   const labels = copy[language] ?? copy.en;
@@ -112,6 +120,7 @@ export default function AuthResetPasswordScreen({ recoveryUrl, onBack, onComplet
 
   const [preparing, setPreparing] = useState(true);
   const [ready, setReady] = useState(false);
+  const [recoveryUserId, setRecoveryUserId] = useState(verifiedRecoveryIdentity?.userId ?? null);
   const [linkError, setLinkError] = useState('');
   const [email, setEmail] = useState('');
   const [emailError, setEmailError] = useState('');
@@ -123,24 +132,63 @@ export default function AuthResetPasswordScreen({ recoveryUrl, onBack, onComplet
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [closeError, setCloseError] = useState('');
+  const [legacyCodeRequired, setLegacyCodeRequired] = useState(false);
+  const operationRef = useRef(false);
+  const recoveryPreparationStartedRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
+    if (!verifiedRecoveryIdentity && recoveryPreparationStartedRef.current) {
+      return () => { active = false; };
+    }
+    if (!verifiedRecoveryIdentity) recoveryPreparationStartedRef.current = true;
 
     async function prepare() {
-      const { error } = await recoverSessionFromUrl(recoveryUrl);
+      if (verifiedRecoveryIdentity) {
+        const valid = await hasVerifiedRecoveryIdentity(
+          verifiedRecoveryIdentity.userId,
+          verifiedRecoveryIdentity.email
+        );
+        if (!active) return;
+        if (!valid) {
+          setLinkError(labels.invalid);
+          setPreparing(false);
+          return;
+        }
+        setRecoveryUserId(verifiedRecoveryIdentity.userId);
+        setReady(!verifiedRecoveryIdentity.passwordUpdated);
+        setSuccess(Boolean(verifiedRecoveryIdentity.passwordUpdated));
+        setPreparing(false);
+        return;
+      }
+
+      const { data, error } = await recoverSessionFromUrl(recoveryUrl);
 
       if (!active) {
         return;
       }
 
       if (error) {
+        if (error.name === 'LegacyRecoveryCodeRequiredError') {
+          setLegacyCodeRequired(true);
+          setPreparing(false);
+          return;
+        }
         setLinkError(labels.invalid);
         setPreparing(false);
         return;
       }
 
       setReady(true);
+      setRecoveryUserId(data?.user?.id ?? null);
       setPreparing(false);
     }
 
@@ -149,9 +197,10 @@ export default function AuthResetPasswordScreen({ recoveryUrl, onBack, onComplet
     return () => {
       active = false;
     };
-  }, [labels.invalid, recoverSessionFromUrl, recoveryUrl]);
+  }, [labels.invalid, recoveryUrl, verifiedRecoveryIdentity]);
 
   async function handleResend() {
+    if (operationRef.current) return;
     const cleanEmail = email.trim();
 
     if (!cleanEmail) {
@@ -168,11 +217,13 @@ export default function AuthResetPasswordScreen({ recoveryUrl, onBack, onComplet
     setResendError('');
     setResent(false);
     setResending(true);
+    operationRef.current = true;
 
     try {
       const redirectTo = Linking.createURL('reset-password');
       const { error } = await requestPasswordReset(cleanEmail, redirectTo);
 
+      if (!mountedRef.current) return;
       if (error) {
         setResendError(labels.resendError);
         return;
@@ -180,30 +231,36 @@ export default function AuthResetPasswordScreen({ recoveryUrl, onBack, onComplet
 
       setResent(true);
     } catch {
-      setResendError(labels.resendError);
+      if (mountedRef.current) setResendError(labels.resendError);
     } finally {
-      setResending(false);
+      operationRef.current = false;
+      if (mountedRef.current) setResending(false);
     }
   }
 
   async function handleSave() {
+    if (operationRef.current) return;
+    operationRef.current = true;
     setFormError('');
 
     if (!isPasswordValid(password)) {
       setFormError(labels.invalidPassword);
+      operationRef.current = false;
       return;
     }
 
     if (password !== confirmPassword) {
       setFormError(labels.mismatch);
+      operationRef.current = false;
       return;
     }
 
     setSubmitting(true);
 
     try {
-      const { error } = await updatePassword(password);
+      const { error } = await updatePassword(password, recoveryUserId);
 
+      if (!mountedRef.current) return;
       if (error) {
         setFormError(labels.error);
         return;
@@ -211,20 +268,61 @@ export default function AuthResetPasswordScreen({ recoveryUrl, onBack, onComplet
 
       setSuccess(true);
     } catch {
-      setFormError(labels.error);
+      if (mountedRef.current) setFormError(labels.error);
     } finally {
-      setSubmitting(false);
+      operationRef.current = false;
+      if (mountedRef.current) setSubmitting(false);
     }
   }
 
   async function handleBack() {
-    await signOut();
-    onBack();
+    if (operationRef.current) return;
+    operationRef.current = true;
+    setClosing(true);
+    setCloseError('');
+    try {
+      const { error } = await signOut();
+      if (error) {
+        setCloseError(labels.closeError);
+        return;
+      }
+      onBack();
+    } catch {
+      setCloseError(labels.closeError);
+    } finally {
+      operationRef.current = false;
+      if (mountedRef.current) setClosing(false);
+    }
   }
 
   async function handleDone() {
-    await signOut();
-    onComplete();
+    if (operationRef.current) return;
+    operationRef.current = true;
+    setClosing(true);
+    setCloseError('');
+    try {
+      const { error } = await signOut();
+      if (error) {
+        setCloseError(labels.closeError);
+        return;
+      }
+      onComplete();
+    } catch {
+      setCloseError(labels.closeError);
+    } finally {
+      operationRef.current = false;
+      if (mountedRef.current) setClosing(false);
+    }
+  }
+
+  if (legacyCodeRequired && !verifiedRecoveryIdentity) {
+    return (
+      <AuthForgotPasswordScreen
+        initialCodeMode
+        legacyLinkRequiresCode
+        onBack={onBack}
+      />
+    );
   }
 
   return (
@@ -242,7 +340,7 @@ export default function AuthResetPasswordScreen({ recoveryUrl, onBack, onComplet
           <AuthLanguageSelector />
 
           <View style={styles.card}>
-            <Pressable onPress={handleBack} disabled={submitting || resending}>
+            <Pressable onPress={handleBack} disabled={submitting || resending || closing}>
               <Text style={styles.back}>{labels.back}</Text>
             </Pressable>
 
@@ -252,6 +350,9 @@ export default function AuthResetPasswordScreen({ recoveryUrl, onBack, onComplet
             {preparing ? (
               <USGProgressBar label={labels.preparing} />
             ) : null}
+
+            {closing ? <USGProgressBar label={labels.closing} /> : null}
+            {closeError ? <Text style={styles.error}>{closeError}</Text> : null}
 
             {linkError ? (
               <>
@@ -294,6 +395,7 @@ export default function AuthResetPasswordScreen({ recoveryUrl, onBack, onComplet
                 <Text style={styles.label}>{labels.password}</Text>
                 <TextInput
                   value={password}
+                  accessibilityLabel={labels.password}
                   onChangeText={(value) => {
                     setPassword(value);
                     setFormError('');
@@ -308,6 +410,7 @@ export default function AuthResetPasswordScreen({ recoveryUrl, onBack, onComplet
                 <Text style={styles.label}>{labels.confirm}</Text>
                 <TextInput
                   value={confirmPassword}
+                  accessibilityLabel={labels.confirm}
                   onChangeText={(value) => {
                     setConfirmPassword(value);
                     setFormError('');
@@ -334,7 +437,7 @@ export default function AuthResetPasswordScreen({ recoveryUrl, onBack, onComplet
             {success ? (
               <>
                 <Text style={styles.success}>{labels.success}</Text>
-                <Pressable style={styles.primaryButton} onPress={handleDone}>
+                <Pressable style={styles.primaryButton} onPress={handleDone} disabled={closing}>
                   <Text style={styles.primaryText}>{labels.done}</Text>
                 </Pressable>
               </>

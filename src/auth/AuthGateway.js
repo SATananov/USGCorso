@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import AuthAboutUSGScreen from './AuthAboutUSGScreen';
 import AuthCheckEmailScreen from './AuthCheckEmailScreen';
@@ -6,10 +6,16 @@ import AuthForgotPasswordScreen from './AuthForgotPasswordScreen';
 import AuthFormScreen from './AuthFormScreen';
 import AuthWelcomeScreen from './AuthWelcomeScreen';
 import AuthSoftUniDemoScreen from './AuthSoftUniDemoScreen';
+import { useAuth } from './AuthContext';
 
 export default function AuthGateway({ onContinueGuest, onOpenDemoKnowledge, initialScreen = 'welcome', onDemoLogin, onOpenDemoFeature, onCancelDemoFeature, onSetDemoContext }) {
   const [screen, setScreen] = useState(initialScreen);
   const [demoAuthFlow, setDemoAuthFlow] = useState(false);
+  const { googleAuthCallbackError } = useAuth();
+
+  useEffect(() => {
+    if (googleAuthCallbackError) setScreen('login');
+  }, [googleAuthCallbackError]);
 
   if (screen === 'softuni-demo') {
     return (
