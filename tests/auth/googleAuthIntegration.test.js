@@ -11,6 +11,7 @@ jest.mock('../../src/lib/supabase', () => {
   let listener;
   let session = null;
   return {
+    SUPABASE_AUTH_FLOW_TYPE: 'pkce',
     supabase: {
       auth: {
         getSession: jest.fn(async () => ({ data: { session } })),
@@ -32,6 +33,12 @@ jest.mock('../../src/lib/supabase', () => {
     emitAuthEvent: (event, value) => listener?.(event, value),
   };
 });
+
+jest.mock('../../src/lib/cryptoRuntimeAdapter', () => ({
+  isSecureCryptoRuntimeReady: jest.fn(() => true),
+}));
+
+import { isSecureCryptoRuntimeReady } from '../../src/lib/cryptoRuntimeAdapter';
 
 jest.mock('../../src/auth/googleAuth', () => ({
   ...jest.requireActual('../../src/auth/googleAuth'),
@@ -64,6 +71,7 @@ async function renderAuth() {
 describe('Google OAuth lifecycle through AuthProvider', () => {
   beforeEach(async () => {
     attemptCounter = 0;
+    isSecureCryptoRuntimeReady.mockReturnValue(true);
     let authSession = null;
     await AsyncStorage.clear();
     setMockSession(authSession);
@@ -88,6 +96,33 @@ describe('Google OAuth lifecycle through AuthProvider', () => {
   });
 
   afterEach(() => jest.restoreAllMocks());
+
+  test('denies OAuth when functional crypto readiness has failed', async () => {
+    isSecureCryptoRuntimeReady.mockReturnValue(false);
+    const { result } = await renderAuth();
+    let started;
+    await act(async () => { started = await result.current.startGoogleSignIn(); });
+
+    expect(started.error).toEqual(expect.objectContaining({ message: 'Secure PKCE cryptography is unavailable' }));
+    expect(supabase.auth.signInWithOAuth).not.toHaveBeenCalled();
+    expect(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY)).toBeNull();
+  });
+
+  test('denies PKCE signup and password reset when crypto readiness fails', async () => {
+    isSecureCryptoRuntimeReady.mockReturnValue(false);
+    const { result } = await renderAuth();
+    let signup;
+    let reset;
+    await act(async () => {
+      signup = await result.current.signUp('person@example.test', 'Password1!');
+      reset = await result.current.requestPasswordReset('person@example.test');
+    });
+
+    expect(signup.error.message).toBe('Secure PKCE cryptography is unavailable');
+    expect(reset.error.message).toBe('Secure PKCE cryptography is unavailable');
+    expect(supabase.auth.signUp).not.toHaveBeenCalled();
+    expect(supabase.auth.resetPasswordForEmail).not.toHaveBeenCalled();
+  });
 
   test('starts a persistent PKCE attempt, opens the URL, and accepts its exact callback once', async () => {
     const { result } = await renderAuth();

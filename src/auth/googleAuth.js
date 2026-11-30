@@ -1,3 +1,5 @@
+import { isSecureCryptoRuntimeReady } from '../lib/cryptoRuntimeAdapter';
+
 export const GOOGLE_AUTH_PENDING_KEY = 'usgcorso.google-auth.pending.v1';
 export const GOOGLE_AUTH_REDIRECT = 'usgcorso://auth/callback';
 export const GOOGLE_AUTH_ENABLED = false;
@@ -11,9 +13,10 @@ export function hasSecurePKCECrypto(
   cryptoApi = globalThis.crypto,
   TextEncoderApi = globalThis.TextEncoder
 ) {
-  return typeof cryptoApi?.getRandomValues === 'function' &&
+  const capabilitiesAvailable = typeof cryptoApi?.getRandomValues === 'function' &&
     typeof cryptoApi?.subtle?.digest === 'function' &&
     typeof TextEncoderApi === 'function';
+  return capabilitiesAvailable && (cryptoApi !== globalThis.crypto || isSecureCryptoRuntimeReady());
 }
 
 export function createGoogleAuthAttemptId(

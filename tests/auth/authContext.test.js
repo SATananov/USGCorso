@@ -13,6 +13,7 @@ import { GOOGLE_AUTH_PENDING_KEY } from '../../src/auth/googleAuth';
 jest.mock('../../src/lib/supabase', () => {
   let listener;
   return {
+    SUPABASE_AUTH_FLOW_TYPE: 'implicit',
     supabase: {
       auth: {
         getSession: jest.fn(),

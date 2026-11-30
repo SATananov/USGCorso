@@ -2,7 +2,8 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Linking } from 'react-native';
 
-import { supabase } from '../lib/supabase';
+import { supabase, SUPABASE_AUTH_FLOW_TYPE } from '../lib/supabase';
+import { isSecureCryptoRuntimeReady } from '../lib/cryptoRuntimeAdapter';
 import {
   GOOGLE_AUTH_ATTEMPT_TTL_MS,
   GOOGLE_AUTH_ENABLED,
@@ -17,6 +18,12 @@ import {
 const AuthContext = createContext(null);
 const RECOVERY_QUARANTINE_KEY = 'usgcorso.password-recovery.pending.v1';
 const RECOVERY_STATE_TTL_MS = 30 * 60 * 1000;
+
+function secureCryptoReadinessError(required = SUPABASE_AUTH_FLOW_TYPE === 'pkce') {
+  return required && !isSecureCryptoRuntimeReady()
+    ? new Error('Secure PKCE cryptography is unavailable')
+    : null;
+}
 
 function normalizeEmail(email) {
   return typeof email === 'string' ? email.trim().toLowerCase() : '';
@@ -413,6 +420,8 @@ export function AuthProvider({ children }) {
   }
 
   async function signUp(email, password) {
+    const cryptoError = secureCryptoReadinessError();
+    if (cryptoError) return { data: { user: null, session: null }, error: cryptoError };
     const operation = acquireAuthOperation('sign-up');
     if (!operation) return { data: { user: null, session: null }, error: busyError() };
     try {
@@ -476,6 +485,8 @@ export function AuthProvider({ children }) {
     if (!GOOGLE_AUTH_ENABLED) {
       return { data: null, error: new Error('Google sign-in is not released') };
     }
+    const cryptoError = secureCryptoReadinessError(true);
+    if (cryptoError) return { data: null, error: cryptoError };
     if (
       loading ||
       sessionRef.current?.user?.id ||
@@ -528,6 +539,8 @@ export function AuthProvider({ children }) {
 
   async function handleGoogleAuthCallback(url) {
     if (!GOOGLE_AUTH_ENABLED) return { data: null, error: null, ignored: true };
+    const cryptoError = secureCryptoReadinessError(true);
+    if (cryptoError) return { data: null, error: cryptoError };
     if (googleAuthStorageUnavailable) {
       return { data: null, error: new Error('Google sign-in state is unavailable') };
     }
@@ -714,6 +727,8 @@ export function AuthProvider({ children }) {
   }
 
   async function requestPasswordReset(email, redirectTo) {
+    const cryptoError = secureCryptoReadinessError();
+    if (cryptoError) return { data: null, error: cryptoError };
     const operation = acquireAuthOperation('password-reset-request');
     if (!operation) return { data: null, error: busyError() };
     try {
@@ -752,6 +767,9 @@ export function AuthProvider({ children }) {
       (hasCode && (hasAccessToken || hasRefreshToken)) ||
       (!hasCode && (!hasAccessToken || !hasRefreshToken))
     ) return recoveryError();
+
+    const cryptoError = secureCryptoReadinessError();
+    if (cryptoError) return recoveryError(cryptoError.message);
 
     const operation = acquireAuthOperation('recovery-link');
     if (!operation) return recoveryError('Another authentication operation is in progress');
