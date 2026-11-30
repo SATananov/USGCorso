@@ -112,6 +112,7 @@ export function AuthProvider({ children }) {
   const [googleAuthPending, setGoogleAuthPending] = useState(null);
   const [googleAuthStorageUnavailable, setGoogleAuthStorageUnavailable] = useState(false);
   const [googleAuthCallbackError, setGoogleAuthCallbackError] = useState(null);
+  const [googleAuthVerificationPending, setGoogleAuthVerificationPending] = useState(false);
   const sessionRef = useRef(null);
   const recoveryIdentityRef = useRef(null);
   const quarantineRef = useRef(null);
@@ -123,6 +124,8 @@ export function AuthProvider({ children }) {
   const googleAuthPendingRef = useRef(null);
   const googleAttemptEpochRef = useRef(null);
   const googleCallbackSessionRef = useRef(null);
+  const googleAuthVerificationRef = useRef(false);
+  const googleCandidateSessionRef = useRef(null);
 
   function setPendingGoogleAuth(attempt) {
     googleAuthPendingRef.current = attempt;
@@ -203,7 +206,7 @@ export function AuthProvider({ children }) {
       GOOGLE_AUTH_ENABLED &&
       !googleAuthStorageUnavailable &&
       googleAuthPendingRef.current &&
-      !['google-oauth-callback', 'google-oauth-cancel'].includes(kind)
+      !['google-oauth-callback', 'google-oauth-cancel', 'google-oauth-cleanup'].includes(kind)
     ) return null;
     const operation = { id: ++operationIdRef.current, kind };
     authOperationRef.current = operation;
@@ -430,14 +433,29 @@ export function AuthProvider({ children }) {
     const current = googleAuthPendingRef.current;
     if (!current || current.attemptId !== expectedAttemptId) return false;
     if (authOperationRef.current?.kind === 'google-oauth-callback') return false;
-    setPendingGoogleAuth(null);
+    const operation = acquireAuthOperation('google-oauth-cleanup');
+    if (!operation) return false;
     try {
-      await AsyncStorage.removeItem(GOOGLE_AUTH_PENDING_KEY);
+      const stored = await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY);
+      if (googleAuthPendingRef.current?.attemptId !== expectedAttemptId) return false;
+      if (stored) {
+        let persisted;
+        try { persisted = JSON.parse(stored); } catch {}
+        if (persisted?.attemptId !== expectedAttemptId) {
+          setGoogleAuthStorageUnavailable(true);
+          return false;
+        }
+        await AsyncStorage.removeItem(GOOGLE_AUTH_PENDING_KEY);
+      }
+      if (googleAuthPendingRef.current?.attemptId !== expectedAttemptId) return false;
+      setPendingGoogleAuth(null);
       setGoogleAuthStorageUnavailable(false);
       return true;
     } catch {
       setGoogleAuthStorageUnavailable(true);
       return false;
+    } finally {
+      releaseAuthOperation(operation);
     }
   }
 
@@ -569,11 +587,14 @@ export function AuthProvider({ children }) {
       }
       const beforeEpoch = authEpochRef.current;
       googleCallbackSessionRef.current = null;
+      googleAuthVerificationRef.current = true;
+      setGoogleAuthVerificationPending(true);
       const { data, error } = await supabase.auth.exchangeCodeForSession(
         callback.code,
         { flowId: current.flowId }
       );
       const returnedSession = data?.session;
+      googleCandidateSessionRef.current = returnedSession || googleCallbackSessionRef.current;
       const returnedUser = data?.user;
       let authoritativeSession = null;
       let sessionReadFailed = false;
@@ -599,9 +620,21 @@ export function AuthProvider({ children }) {
         !recoveryBlocksGoogleAuth()
       );
       if (!validExchange) {
-        await clearPendingGoogleAuth(current.attemptId);
+        const cleaned = await cleanupSessionIfCurrent(
+          returnedSession || googleCallbackSessionRef.current
+        );
+        const pendingCleared = cleaned && await clearPendingGoogleAuth(current.attemptId);
+        if (cleaned) {
+          googleAuthVerificationRef.current = false;
+          setGoogleAuthVerificationPending(false);
+          googleCandidateSessionRef.current = null;
+        }
+        if (!cleaned || !pendingCleared) reportGoogleAuthCallbackFailure('cleanup');
         return { data: null, error: new Error('Google sign-in callback could not be verified') };
       }
+      googleAuthVerificationRef.current = false;
+      setGoogleAuthVerificationPending(false);
+      googleCandidateSessionRef.current = null;
       if (!await clearPendingGoogleAuth(current.attemptId)) {
         const cleanupError = new Error('Google sign-in completed but pending state cleanup failed');
         cleanupError.name = 'GoogleAuthCleanupError';
@@ -611,7 +644,13 @@ export function AuthProvider({ children }) {
     } catch {
       const current = googleAuthPendingRef.current;
       if (current?.attemptId === callback.attemptId) {
-        await clearPendingGoogleAuth(current.attemptId);
+        const cleaned = await cleanupSessionIfCurrent(googleCandidateSessionRef.current || googleCallbackSessionRef.current);
+        if (cleaned) {
+          googleAuthVerificationRef.current = false;
+          setGoogleAuthVerificationPending(false);
+          googleCandidateSessionRef.current = null;
+          await clearPendingGoogleAuth(current.attemptId);
+        } else reportGoogleAuthCallbackFailure('cleanup');
       }
       return { data: null, error: new Error('Google sign-in callback could not be processed') };
     } finally {
@@ -638,6 +677,13 @@ export function AuthProvider({ children }) {
     const operation = acquireAuthOperation('google-oauth-cancel');
     if (!operation) return { error: busyError() };
     try {
+      if (googleAuthVerificationRef.current) {
+        const cleaned = await cleanupSessionIfCurrent(googleCandidateSessionRef.current || googleCallbackSessionRef.current);
+        if (!cleaned) return { error: new Error('Google sign-in candidate session could not be closed safely') };
+        googleAuthVerificationRef.current = false;
+        setGoogleAuthVerificationPending(false);
+        googleCandidateSessionRef.current = null;
+      }
       const attemptId = googleAuthPendingRef.current?.attemptId;
       if (!await clearPendingGoogleAuth(attemptId)) {
         return { error: new Error('Google sign-in state could not be cleared safely') };
@@ -913,8 +959,9 @@ export function AuthProvider({ children }) {
   return (
     <AuthContext.Provider
       value={{
-        session,
-        user: session?.user ?? null,
+        session: googleAuthVerificationPending ? null : session,
+        user: googleAuthVerificationPending ? null : session?.user ?? null,
+        googleAuthVerificationPending,
         loading,
         signIn,
         signUp,
@@ -952,6 +999,7 @@ export function isNormalAuthenticatedSession({
   recoveryInterrupted,
   recoveryStorageUnavailable,
   recoveryVerificationPending,
+  googleAuthVerificationPending,
 }) {
   return Boolean(
     !loading &&
@@ -959,7 +1007,8 @@ export function isNormalAuthenticatedSession({
     !recoveryIdentity &&
     !recoveryInterrupted &&
     !recoveryStorageUnavailable &&
-    !recoveryVerificationPending
+    !recoveryVerificationPending &&
+    !googleAuthVerificationPending
   );
 }
 
