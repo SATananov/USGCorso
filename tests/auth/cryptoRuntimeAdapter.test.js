@@ -234,6 +234,28 @@ describe('production crypto runtime adapter', () => {
     expect(isSecureCryptoRuntimeReady(target)).toBe(false);
   });
 
+  test('rolls back publication when the post-verification runtime identity changes', async () => {
+    const target = makeTarget();
+    const previous = { marker: 'prior-provider' };
+    Object.defineProperty(target, 'crypto', {
+      configurable: true,
+      enumerable: false,
+      writable: true,
+      value: previous,
+    });
+    const descriptor = Object.getOwnPropertyDescriptor(target, 'crypto');
+    let digestCalls = 0;
+    ExpoCrypto.digest.mockImplementation(async () => {
+      digestCalls += 1;
+      if (digestCalls === 2) target.btoa = (binary) => Buffer.from(binary, 'binary').toString('base64');
+      return mockHash.slice().buffer;
+    });
+
+    expect(await initializeCryptoRuntimeAdapter({ target })).toBe(false);
+    expect(Object.getOwnPropertyDescriptor(target, 'crypto')).toEqual(descriptor);
+    expect(target.crypto).toBe(previous);
+    expect(isSecureCryptoRuntimeReady(target)).toBe(false);
+  });
   test('times out before publication and ignores late completion', async () => {
     const target = makeTarget();
     let resolveDigest;

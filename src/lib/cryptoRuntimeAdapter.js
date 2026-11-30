@@ -265,7 +265,13 @@ export function initializeCryptoRuntimeAdapter({
         state.publication = publishCandidate(target, originalCrypto, candidate);
         const publishedFingerprint = captureRuntime(target);
         await verifyCryptoRuntime(target.crypto, target);
-        if (state.cancelled || !runtimeMatches(target, publishedFingerprint)) return false;
+        if (state.cancelled) return false;
+        if (!runtimeMatches(target, publishedFingerprint)) {
+          state.ready = false;
+          state.validatedRuntime = null;
+          restorePublication(target, state.publication);
+          return false;
+        }
         state.validatedRuntime = publishedFingerprint;
       }
 

@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Linking } from 'react-native';
 
-import { supabase, SUPABASE_AUTH_FLOW_TYPE } from '../lib/supabase';
+import { supabase, SUPABASE_AUTH_FLOW_TYPE, verifySupabaseAccessToken } from '../lib/supabase';
 import { isSecureCryptoRuntimeReady } from '../lib/cryptoRuntimeAdapter';
 import {
   GOOGLE_AUTH_ATTEMPT_TTL_MS,
@@ -14,6 +14,18 @@ import {
   isGoogleAuthFlowId,
   parseGoogleAuthCallback,
 } from './googleAuth';
+import {
+  GOOGLE_AUTH_SESSION_GUARD_KEY,
+  clearOAuthSessionGuardDurably,
+  createOAuthSessionGuard,
+  createOAuthSessionGuardDurably,
+  getSupabaseSessionId,
+  guardWithSessionIdentity,
+  oauthGuardMatchesSession,
+  parseOAuthSessionGuard,
+  readOAuthSessionGuard,
+  updateOAuthSessionGuardDurably,
+} from './oauthSessionGuard';
 
 const AuthContext = createContext(null);
 const RECOVERY_QUARANTINE_KEY = 'usgcorso.password-recovery.pending.v1';
@@ -95,18 +107,20 @@ function sameUser(session, identity) {
     normalizeEmail(session.user.email) === identity.email;
 }
 
-function sameAuthSession(left, right) {
-  return Boolean(
-    left?.access_token &&
-    left?.refresh_token &&
-    right?.access_token &&
-    right?.refresh_token &&
-    left.access_token === right.access_token &&
-    left.refresh_token === right.refresh_token &&
-    left.user?.id &&
-    left.user.id === right.user?.id &&
-    normalizeEmail(left.user.email) === normalizeEmail(right.user.email)
-  );
+async function verifyOAuthSessionWithAuthServer(session) {
+  const sessionId = getSupabaseSessionId(session);
+  if (!sessionId || !session?.access_token || !session?.user?.id) return null;
+  try {
+    const user = await verifySupabaseAccessToken(session.access_token);
+    if (user?.id !== session.user.id) return null;
+    return { userId: user.id, sessionId, email: normalizeEmail(user.email) };
+  } catch {
+    return null;
+  }
+}
+
+function oauthSessionIdentityMatches(left, right) {
+  return Boolean(left && right && left.userId === right.userId && left.sessionId === right.sessionId);
 }
 
 export function AuthProvider({ children }) {
@@ -120,6 +134,9 @@ export function AuthProvider({ children }) {
   const [googleAuthStorageUnavailable, setGoogleAuthStorageUnavailable] = useState(false);
   const [googleAuthCallbackError, setGoogleAuthCallbackError] = useState(null);
   const [googleAuthVerificationPending, setGoogleAuthVerificationPending] = useState(false);
+  const [googleOAuthExchangeInFlight, setGoogleOAuthExchangeInFlight] = useState(false);
+  const [googleOAuthRecoveryRequired, setGoogleOAuthRecoveryRequired] = useState(false);
+  const [googleOAuthStorageUnavailable, setGoogleOAuthStorageUnavailable] = useState(false);
   const sessionRef = useRef(null);
   const recoveryIdentityRef = useRef(null);
   const quarantineRef = useRef(null);
@@ -133,6 +150,10 @@ export function AuthProvider({ children }) {
   const googleCallbackSessionRef = useRef(null);
   const googleAuthVerificationRef = useRef(false);
   const googleCandidateSessionRef = useRef(null);
+  const googleOAuthGuardRef = useRef(null);
+  const googleOAuthGuardRawRef = useRef(null);
+  const googleOAuthQuarantineRef = useRef(false);
+  const authBootstrapReadyRef = useRef(false);
 
   function setPendingGoogleAuth(attempt) {
     googleAuthPendingRef.current = attempt;
@@ -140,6 +161,22 @@ export function AuthProvider({ children }) {
       ? { attemptId: attempt.attemptId, authEpoch: authEpochRef.current }
       : null;
     setGoogleAuthPending(attempt);
+  }
+
+  function setGoogleOAuthGuardState(guard, raw, { required = true, unavailable = false } = {}) {
+    googleOAuthGuardRef.current = guard;
+    googleOAuthGuardRawRef.current = raw;
+    googleOAuthQuarantineRef.current = required;
+    setGoogleOAuthRecoveryRequired(required);
+    setGoogleOAuthStorageUnavailable(unavailable);
+  }
+
+  function clearGoogleOAuthGuardState() {
+    googleOAuthGuardRef.current = null;
+    googleOAuthGuardRawRef.current = null;
+    googleOAuthQuarantineRef.current = false;
+    setGoogleOAuthRecoveryRequired(false);
+    setGoogleOAuthStorageUnavailable(false);
   }
 
   function reportGoogleAuthCallbackFailure(kind = 'error') {
@@ -209,11 +246,12 @@ export function AuthProvider({ children }) {
 
   function acquireAuthOperation(kind) {
     if (authOperationRef.current) return null;
+    if (googleOAuthQuarantineRef.current && kind !== 'google-oauth-recovery-cancel') return null;
     if (
       GOOGLE_AUTH_ENABLED &&
       !googleAuthStorageUnavailable &&
       googleAuthPendingRef.current &&
-      !['google-oauth-callback', 'google-oauth-cancel', 'google-oauth-cleanup'].includes(kind)
+      !['google-oauth-callback', 'google-oauth-cancel', 'google-oauth-cleanup', 'google-oauth-recovery-cancel'].includes(kind)
     ) return null;
     const operation = { id: ++operationIdRef.current, kind };
     authOperationRef.current = operation;
@@ -260,6 +298,49 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     let active = true;
 
+    const inspectLiveSession = async () => {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const epoch = authEpochRef.current;
+        let loaded;
+        try { loaded = await supabase.auth.getSession(); }
+        catch { return { status: 'error', session: null, identity: null }; }
+        if (loaded?.error) return { status: 'error', session: null, identity: null };
+        let candidate = authEventObservedRef.current
+          ? sessionRef.current
+          : loaded?.data?.session ?? null;
+        if (!candidate) {
+          if (epoch !== authEpochRef.current) continue;
+          return { status: 'missing', session: null, identity: null };
+        }
+        let identity = await verifyOAuthSessionWithAuthServer(candidate);
+        if (!identity) return { status: 'unverified', session: candidate, identity: null };
+        let latest;
+        try { latest = await supabase.auth.getSession(); }
+        catch { return { status: 'error', session: null, identity: null }; }
+        if (latest?.error) return { status: 'error', session: null, identity: null };
+        const live = authEventObservedRef.current
+          ? sessionRef.current
+          : latest?.data?.session ?? null;
+        if (epoch !== authEpochRef.current) continue;
+        if (!live) return { status: 'missing', session: null, identity: null };
+        const liveSessionId = getSupabaseSessionId(live);
+        if (liveSessionId !== identity.sessionId || live.user?.id !== identity.userId) continue;
+        if (live.access_token !== candidate.access_token) {
+          candidate = live;
+          identity = await verifyOAuthSessionWithAuthServer(candidate);
+          if (!identity) return { status: 'unverified', session: candidate, identity: null };
+          if (epoch !== authEpochRef.current || getSupabaseSessionId(sessionRef.current) !== identity.sessionId) continue;
+        }
+        return { status: 'verified', session: live, identity };
+      }
+      return { status: 'changed', session: null, identity: null };
+    };
+
+    const restoreGuardAfterRace = async (guard) => {
+      const restored = await createOAuthSessionGuardDurably(AsyncStorage, guard);
+      setGoogleOAuthGuardState(guard, restored.raw || JSON.stringify(guard), { required: true, unavailable: !restored.ok });
+    };
+
     const sessionPromise = supabase.auth.getSession()
       .then(({ data, error }) => ({ session: error ? null : data?.session ?? null, error }))
       .catch((error) => ({ session: null, error }));
@@ -271,13 +352,12 @@ export function AuthProvider({ children }) {
         .then((value) => ({ value, error: null }))
         .catch((error) => ({ value: null, error }))
       : Promise.resolve({ value: null, error: null });
+    const oauthGuardPromise = readOAuthSessionGuard(AsyncStorage);
 
-    Promise.all([sessionPromise, quarantinePromise, googlePendingPromise]).then(async ([loaded, stored, googleStored]) => {
+    Promise.all([sessionPromise, quarantinePromise, googlePendingPromise, oauthGuardPromise]).then(async ([loaded, stored, googleStored, oauthStored]) => {
       if (!active) return;
-      if (!authEventObservedRef.current) {
-        sessionRef.current = loaded.session;
-        setSession(loaded.session);
-      }
+      let initialSession = authEventObservedRef.current ? sessionRef.current : loaded.session;
+      if (!authEventObservedRef.current) sessionRef.current = initialSession;
 
       if (stored.error) {
         quarantineRef.current = { startedAt: Date.now(), unresolved: true };
@@ -285,66 +365,160 @@ export function AuthProvider({ children }) {
         setRecoveryStorageUnavailable(true);
       } else if (stored.value) {
         let quarantine = null;
-        try {
-          quarantine = JSON.parse(stored.value);
-        } catch {}
-        if (quarantine && Number.isFinite(quarantine.startedAt)) {
-          quarantineRef.current = quarantine;
-        } else {
-          quarantineRef.current = { startedAt: Date.now() };
-        }
+        try { quarantine = JSON.parse(stored.value); } catch {}
+        quarantineRef.current = quarantine && Number.isFinite(quarantine.startedAt)
+          ? quarantine
+          : { startedAt: Date.now() };
         invalidateRecoveryAuthorization();
         setRecoveryInterrupted(true);
       } else {
         setRecoveryInterrupted(false);
         setRecoveryStorageUnavailable(false);
       }
+
+      let oauthGuardBlocksSession = false;
+      let releasableIdentity = null;
+      if (oauthStored.status === 'error') {
+        oauthGuardBlocksSession = true;
+        setGoogleOAuthGuardState(null, null, { required: true, unavailable: true });
+      } else if (oauthStored.status === 'malformed') {
+        oauthGuardBlocksSession = true;
+        setGoogleOAuthGuardState(null, oauthStored.raw, { required: true, unavailable: false });
+      } else if (oauthStored.status === 'valid') {
+        const guard = oauthStored.guard;
+        oauthGuardBlocksSession = true;
+        setGoogleOAuthGuardState(guard, oauthStored.raw, { required: true, unavailable: false });
+        if (active) {
+          const inspected = await inspectLiveSession();
+          if (active && inspected.status === 'missing' && guard.phase === 'exchanging' && !loaded.error) {
+            const stableEpoch = authEpochRef.current;
+            const cleared = await clearOAuthSessionGuardDurably(AsyncStorage, guard.attemptId, oauthStored.raw);
+            if (!active) {
+              if (cleared) await createOAuthSessionGuardDurably(AsyncStorage, guard);
+              return;
+            }
+            if (active && cleared) {
+              if (stableEpoch === authEpochRef.current) {
+                const afterClear = await inspectLiveSession();
+                const guardAfterClear = await readOAuthSessionGuard(AsyncStorage);
+                if (active && afterClear.status === 'missing' && guardAfterClear.status === 'missing' &&
+                    stableEpoch === authEpochRef.current) {
+                  oauthGuardBlocksSession = false;
+                  setGoogleOAuthGuardState(null, null, { required: false, unavailable: false });
+                } else {
+                  await restoreGuardAfterRace(guard);
+                }
+              } else {
+                await restoreGuardAfterRace(guard);
+              }
+            }
+          } else if (active && inspected.status === 'verified') {
+            const matchesBoundSession = oauthGuardMatchesSession(guard, inspected.session);
+            // A different valid session has unknown provenance. Keep the guard
+            // until the session bound to the verified marker is restored.
+            const mayResolve = guard.phase === 'verified' && matchesBoundSession;
+            if (mayResolve) {
+              const cleared = await clearOAuthSessionGuardDurably(AsyncStorage, guard.attemptId, oauthStored.raw);
+              if (!active) {
+                if (cleared) await createOAuthSessionGuardDurably(AsyncStorage, guard);
+                return;
+              }
+              if (active && cleared) {
+                const afterClear = await inspectLiveSession();
+                const guardAfterClear = await readOAuthSessionGuard(AsyncStorage);
+                const stillBound = afterClear.status === 'verified' &&
+                  oauthGuardMatchesSession(guard, afterClear.session);
+                if (active && stillBound && guardAfterClear.status === 'missing') {
+                  initialSession = afterClear.session;
+                  sessionRef.current = afterClear.session;
+                  releasableIdentity = afterClear.identity;
+                  oauthGuardBlocksSession = false;
+                  setGoogleOAuthGuardState(null, null, { required: false, unavailable: false });
+                } else {
+                  await restoreGuardAfterRace(guard);
+                }
+              }
+            }
+          }
+        }
+        if (oauthGuardBlocksSession && active) {
+          setGoogleOAuthGuardState(googleOAuthGuardRef.current || guard, googleOAuthGuardRawRef.current || oauthStored.raw, {
+            required: true,
+            unavailable: googleOAuthStorageUnavailable,
+          });
+        }
+      } else {
+        setGoogleOAuthGuardState(null, null, { required: false, unavailable: false });
+      }
+
       if (GOOGLE_AUTH_ENABLED && googleStored.error) {
         setGoogleAuthStorageUnavailable(true);
       } else if (GOOGLE_AUTH_ENABLED && googleStored.value) {
         let attempt = null;
-        try {
-          attempt = JSON.parse(googleStored.value);
-        } catch {}
+        try { attempt = JSON.parse(googleStored.value); } catch {}
         const pendingAge = Number.isFinite(attempt?.createdAt)
           ? Date.now() - attempt.createdAt
           : -1;
         const canRestoreAttempt = Boolean(
+          !oauthGuardBlocksSession &&
           attempt &&
           isGoogleAuthAttemptId(attempt.attemptId) &&
           isGoogleAuthFlowId(attempt.flowId) &&
           pendingAge >= 0 &&
           pendingAge <= GOOGLE_AUTH_ATTEMPT_TTL_MS &&
-          !sessionRef.current?.user?.id &&
+          !initialSession?.user?.id &&
           !recoveryIdentityRef.current &&
           !quarantineRef.current &&
           !recoveryVerificationPending
         );
         if (canRestoreAttempt) {
           setPendingGoogleAuth(attempt);
+        } else if (!oauthGuardBlocksSession) {
+          setPendingGoogleAuth(null);
+          try { await AsyncStorage.removeItem(GOOGLE_AUTH_PENDING_KEY); }
+          catch { setGoogleAuthStorageUnavailable(true); }
         } else {
           setPendingGoogleAuth(null);
-          try {
-            await AsyncStorage.removeItem(GOOGLE_AUTH_PENDING_KEY);
-          } catch {
-            setGoogleAuthStorageUnavailable(true);
-          }
         }
       }
+
+      if (!active) return;
+      if (releasableIdentity) {
+        const latestSession = authEventObservedRef.current ? sessionRef.current : initialSession;
+        if (!oauthSessionIdentityMatches(releasableIdentity, {
+          userId: latestSession?.user?.id,
+          sessionId: getSupabaseSessionId(latestSession),
+        })) {
+          const guardCheck = await readOAuthSessionGuard(AsyncStorage);
+          if (guardCheck.status === 'missing' && oauthStored.status === 'valid') await restoreGuardAfterRace(oauthStored.guard);
+          oauthGuardBlocksSession = true;
+          initialSession = null;
+        } else {
+          initialSession = latestSession;
+        }
+      } else if (authEventObservedRef.current) {
+        initialSession = sessionRef.current;
+      }
+      if (!active) return;
+      setSession(oauthGuardBlocksSession ? null : initialSession);
+      authBootstrapReadyRef.current = true;
     }).catch(() => {
       if (active) {
         setRecoveryInterrupted(true);
         setRecoveryStorageUnavailable(true);
+        setGoogleOAuthGuardState(null, null, { required: true, unavailable: true });
+        authBootstrapReadyRef.current = true;
       }
     }).finally(() => {
       if (active) setLoading(false);
     });
-
     const { data } = supabase.auth.onAuthStateChange((event, nextSession) => {
       authEventObservedRef.current = true;
       const previousSession = sessionRef.current;
       sessionRef.current = nextSession;
-      setSession(nextSession);
+      if (authBootstrapReadyRef.current) {
+        setSession(googleOAuthQuarantineRef.current ? null : nextSession);
+      }
 
       const operationKind = authOperationRef.current?.kind;
       if (event === 'INITIAL_SESSION') return;
@@ -491,7 +665,8 @@ export function AuthProvider({ children }) {
       loading ||
       sessionRef.current?.user?.id ||
       recoveryBlocksGoogleAuth() ||
-      googleAuthStorageUnavailable
+      googleAuthStorageUnavailable ||
+      googleOAuthStorageUnavailable
     ) return { data: null, error: busyError() };
 
     const operation = acquireAuthOperation('google-oauth-start');
@@ -537,6 +712,80 @@ export function AuthProvider({ children }) {
     }
   }
 
+  async function persistGoogleOAuthGuardUpdate(expectedAttemptId, nextGuard) {
+    const previousRaw = googleOAuthGuardRawRef.current;
+    if (!previousRaw || googleOAuthGuardRef.current?.attemptId !== expectedAttemptId) return false;
+    const result = await updateOAuthSessionGuardDurably(
+      AsyncStorage,
+      expectedAttemptId,
+      previousRaw,
+      nextGuard
+    );
+    if (!result.ok) {
+      setGoogleOAuthGuardState(googleOAuthGuardRef.current, result.raw || previousRaw, {
+        required: true,
+        unavailable: true,
+      });
+      return false;
+    }
+    googleOAuthGuardRef.current = nextGuard;
+    googleOAuthGuardRawRef.current = result.raw;
+    return true;
+  }
+
+  async function clearGoogleOAuthGuard(expectedAttemptId) {
+    const guard = googleOAuthGuardRef.current;
+    const raw = googleOAuthGuardRawRef.current;
+    if (!raw || (expectedAttemptId && guard?.attemptId !== expectedAttemptId)) return false;
+    const cleared = await clearOAuthSessionGuardDurably(AsyncStorage, expectedAttemptId, raw);
+    if (cleared) clearGoogleOAuthGuardState();
+    else setGoogleOAuthGuardState(guard, raw, { required: true, unavailable: true });
+    return cleared;
+  }
+
+  async function cleanupGoogleOAuthSession(candidate, guard) {
+    let current;
+    try {
+      const result = await supabase.auth.getSession();
+      if (result?.error) return false;
+      current = result?.data?.session ?? null;
+    } catch {
+      return false;
+    }
+    if (!current) return true;
+    const authEpoch = authEpochRef.current;
+    const verifiedCurrent = await verifyOAuthSessionWithAuthServer(current);
+    if (!verifiedCurrent || authEpoch !== authEpochRef.current) return false;
+    const boundIdentity = guard?.sessionIdentity || (candidate?.user?.id && getSupabaseSessionId(candidate)
+      ? { userId: candidate.user.id, sessionId: getSupabaseSessionId(candidate) }
+      : null);
+    if (!boundIdentity) return false;
+    if (verifiedCurrent.sessionId !== boundIdentity.sessionId) return false;
+    if (verifiedCurrent.userId !== boundIdentity.userId) return false;
+    // signOut has no conditional session_id argument. Recheck immediately
+    // before invoking it, while retaining quarantine on any ambiguity.
+    let beforeSignOut;
+    try {
+      const result = await supabase.auth.getSession();
+      if (result?.error) return false;
+      beforeSignOut = result?.data?.session ?? null;
+    } catch { return false; }
+    if (authEpoch !== authEpochRef.current || !beforeSignOut ||
+        getSupabaseSessionId(beforeSignOut) !== verifiedCurrent.sessionId ||
+        beforeSignOut.user?.id !== verifiedCurrent.userId) return false;
+    const finalIdentity = await verifyOAuthSessionWithAuthServer(beforeSignOut);
+    if (!finalIdentity || authEpoch !== authEpochRef.current ||
+        finalIdentity.sessionId !== verifiedCurrent.sessionId ||
+        finalIdentity.userId !== verifiedCurrent.userId) return false;
+    try {
+      const { error } = await supabase.auth.signOut({ scope: 'local' });
+      if (error) return false;
+      const confirmed = await supabase.auth.getSession();
+      return !confirmed?.error && !confirmed?.data?.session;
+    } catch {
+      return false;
+    }
+  }
   async function handleGoogleAuthCallback(url) {
     if (!GOOGLE_AUTH_ENABLED) return { data: null, error: null, ignored: true };
     const cryptoError = secureCryptoReadinessError(true);
@@ -598,10 +847,23 @@ export function AuthProvider({ children }) {
         failure.name = cleared ? 'GoogleAuthCancelledError' : 'GoogleAuthCleanupError';
         return { data: null, error: failure };
       }
+
       const beforeEpoch = authEpochRef.current;
+      const initialGuard = createOAuthSessionGuard(current.attemptId, Date.now());
+      const storedGuard = await createOAuthSessionGuardDurably(AsyncStorage, initialGuard);
+      if (!storedGuard.ok) {
+        const persistedGuard = parseOAuthSessionGuard(storedGuard.raw);
+        setGoogleOAuthGuardState(persistedGuard, storedGuard.raw, { required: true, unavailable: true });
+        setGoogleAuthStorageUnavailable(true);
+        reportGoogleAuthCallbackFailure('cleanup');
+        return { data: null, error: new Error('Google sign-in verification guard could not be stored safely') };
+      }
+      setGoogleOAuthGuardState(initialGuard, storedGuard.raw, { required: true, unavailable: false });
       googleCallbackSessionRef.current = null;
       googleAuthVerificationRef.current = true;
       setGoogleAuthVerificationPending(true);
+      setGoogleOAuthExchangeInFlight(true);
+
       const { data, error } = await supabase.auth.exchangeCodeForSession(
         callback.code,
         { flowId: current.flowId }
@@ -619,58 +881,160 @@ export function AuthProvider({ children }) {
         sessionReadFailed = true;
       }
       const eventSession = googleCallbackSessionRef.current;
+      const guardCandidate = returnedSession || eventSession || authoritativeSession;
+      let guardPersisted = true;
+      let currentGuard = googleOAuthGuardRef.current;
+      if (guardCandidate?.user?.id && normalizeEmail(guardCandidate.user.email)) {
+        const identifiedGuard = guardWithSessionIdentity(currentGuard, guardCandidate);
+        guardPersisted = Boolean(identifiedGuard) &&
+          await persistGoogleOAuthGuardUpdate(current.attemptId, identifiedGuard);
+        currentGuard = googleOAuthGuardRef.current;
+      }
+      const returnedIdentity = await verifyOAuthSessionWithAuthServer(returnedSession);
+      const verifyRepresentation = (candidate) => {
+        if (!candidate?.access_token) return Promise.resolve(null);
+        return candidate.access_token === returnedSession?.access_token
+          ? Promise.resolve(returnedIdentity)
+          : verifyOAuthSessionWithAuthServer(candidate);
+      };
+      const [eventIdentity, currentIdentity, authoritativeIdentity] = await Promise.all([
+        verifyRepresentation(eventSession),
+        verifyRepresentation(sessionRef.current),
+        verifyRepresentation(authoritativeSession),
+      ]);
       const validExchange = Boolean(
         !error &&
         !sessionReadFailed &&
+        guardPersisted &&
+        returnedIdentity &&
+        returnedIdentity.userId === returnedUser?.id &&
+        returnedIdentity.email === normalizeEmail(returnedUser?.email) &&
         returnedUser?.id &&
         returnedUser.id === returnedSession?.user?.id &&
         normalizeEmail(returnedUser.email) &&
         normalizeEmail(returnedUser.email) === normalizeEmail(returnedSession.user.email) &&
-        sameAuthSession(returnedSession, eventSession) &&
-        sameAuthSession(returnedSession, sessionRef.current) &&
-        sameAuthSession(returnedSession, authoritativeSession) &&
+        oauthSessionIdentityMatches(returnedIdentity, eventIdentity) &&
+        oauthSessionIdentityMatches(returnedIdentity, currentIdentity) &&
+        oauthSessionIdentityMatches(returnedIdentity, authoritativeIdentity) &&
         authEpochRef.current === beforeEpoch + 1 &&
         !recoveryBlocksGoogleAuth()
       );
       if (!validExchange) {
-        const cleaned = await cleanupSessionIfCurrent(
-          returnedSession || googleCallbackSessionRef.current
-        );
-        const pendingCleared = cleaned && await clearPendingGoogleAuth(current.attemptId);
-        if (cleaned) {
+        const cleaned = currentGuard
+          ? await cleanupGoogleOAuthSession(returnedSession || eventSession, currentGuard)
+          : await cleanupSessionIfCurrent(returnedSession || eventSession);
+        const guardCleared = cleaned && currentGuard
+          ? await clearGoogleOAuthGuard(current.attemptId)
+          : cleaned;
+        const pendingCleared = guardCleared && await clearPendingGoogleAuth(current.attemptId);
+        if (cleaned && guardCleared) {
           googleAuthVerificationRef.current = false;
           setGoogleAuthVerificationPending(false);
           googleCandidateSessionRef.current = null;
         }
-        if (!cleaned || !pendingCleared) reportGoogleAuthCallbackFailure('cleanup');
+        if (!cleaned || !guardCleared || !pendingCleared) reportGoogleAuthCallbackFailure('cleanup');
         return { data: null, error: new Error('Google sign-in callback could not be verified') };
       }
-      googleAuthVerificationRef.current = false;
-      setGoogleAuthVerificationPending(false);
-      googleCandidateSessionRef.current = null;
-      if (!await clearPendingGoogleAuth(current.attemptId)) {
-        const cleanupError = new Error('Google sign-in completed but pending state cleanup failed');
+
+      const verifiedGuard = guardWithSessionIdentity(
+        googleOAuthGuardRef.current,
+        returnedSession,
+        'verified',
+        Date.now()
+      );
+      const verifiedPersisted = Boolean(verifiedGuard) &&
+        await persistGoogleOAuthGuardUpdate(current.attemptId, verifiedGuard);
+      if (!verifiedPersisted) {
+        const unresolvedGuard = googleOAuthGuardRef.current;
+        const cleaned = await cleanupGoogleOAuthSession(returnedSession, unresolvedGuard);
+        const guardCleared = cleaned && await clearGoogleOAuthGuard(current.attemptId);
+        const pendingCleared = guardCleared && await clearPendingGoogleAuth(current.attemptId);
+        if (cleaned && guardCleared) {
+          googleAuthVerificationRef.current = false;
+          setGoogleAuthVerificationPending(false);
+          googleCandidateSessionRef.current = null;
+        }
+        if (!cleaned || !guardCleared || !pendingCleared) reportGoogleAuthCallbackFailure('cleanup');
+        return { data: null, error: new Error('Google sign-in verification could not be persisted safely') };
+      }
+
+      // Keep the durable verified marker and quarantine in place while all
+      // asynchronous storage work completes. Revalidate the live session after
+      // each boundary because the public SDK cannot atomically condition removal.
+      const verifiedEpoch = beforeEpoch + 1;
+      const verifyLiveExchange = async () => {
+        if (authEpochRef.current !== verifiedEpoch) return false;
+        let live;
+        try {
+          const result = await supabase.auth.getSession();
+          if (result?.error) return false;
+          live = result?.data?.session ?? null;
+        } catch { return false; }
+        if (!live || authEpochRef.current !== verifiedEpoch) return false;
+        const identity = await verifyOAuthSessionWithAuthServer(live);
+        return identity && authEpochRef.current === verifiedEpoch &&
+          identity.sessionId === returnedIdentity.sessionId &&
+          identity.userId === returnedIdentity.userId ? live : null;
+      };
+      if (!await verifyLiveExchange()) {
+        setGoogleOAuthGuardState(verifiedGuard, googleOAuthGuardRawRef.current, { required: true, unavailable: false });
+        return { data: null, error: new Error('Google sign-in session changed during verification persistence') };
+      }
+      const pendingCleared = await clearPendingGoogleAuth(current.attemptId);
+      if (!pendingCleared || !await verifyLiveExchange()) {
+        setGoogleOAuthGuardState(verifiedGuard, googleOAuthGuardRawRef.current, { required: true, unavailable: !pendingCleared });
+        reportGoogleAuthCallbackFailure('cleanup');
+        const cleanupError = new Error('Google sign-in cleanup could not be verified safely');
         cleanupError.name = 'GoogleAuthCleanupError';
         return { data: null, error: cleanupError };
       }
+      const guardRaw = googleOAuthGuardRawRef.current;
+      const guardRemoved = await clearOAuthSessionGuardDurably(AsyncStorage, current.attemptId, guardRaw);
+      if (!guardRemoved) {
+        setGoogleOAuthGuardState(verifiedGuard, guardRaw, { required: true, unavailable: true });
+        reportGoogleAuthCallbackFailure('cleanup');
+        return { data: null, error: new Error('Google sign-in completed but verification guard removal failed') };
+      }
+      const finalLiveSession = await verifyLiveExchange();
+      if (!finalLiveSession) {
+        const restored = await createOAuthSessionGuardDurably(AsyncStorage, verifiedGuard);
+        setGoogleOAuthGuardState(verifiedGuard, restored.raw || guardRaw, { required: true, unavailable: !restored.ok });
+        reportGoogleAuthCallbackFailure('cleanup');
+        return { data: null, error: new Error('Google sign-in session changed during guard removal') };
+      }
+
+      clearGoogleOAuthGuardState();
+      googleAuthVerificationRef.current = false;
+      setGoogleAuthVerificationPending(false);
+      googleCandidateSessionRef.current = null;
+      sessionRef.current = finalLiveSession;
+      setSession(finalLiveSession);
       return { data: { user: returnedUser }, error: null };
     } catch {
       const current = googleAuthPendingRef.current;
       if (current?.attemptId === callback.attemptId) {
-        const cleaned = await cleanupSessionIfCurrent(googleCandidateSessionRef.current || googleCallbackSessionRef.current);
-        if (cleaned) {
+        const guard = googleOAuthGuardRef.current;
+        const candidate = googleCandidateSessionRef.current || googleCallbackSessionRef.current;
+        const cleaned = guard
+          ? await cleanupGoogleOAuthSession(candidate, guard)
+          : await cleanupSessionIfCurrent(candidate);
+        const guardCleared = cleaned && guard
+          ? await clearGoogleOAuthGuard(current.attemptId)
+          : cleaned;
+        if (cleaned && guardCleared) {
           googleAuthVerificationRef.current = false;
           setGoogleAuthVerificationPending(false);
           googleCandidateSessionRef.current = null;
-          await clearPendingGoogleAuth(current.attemptId);
-        } else reportGoogleAuthCallbackFailure('cleanup');
+        }
+        if (guardCleared) await clearPendingGoogleAuth(current.attemptId);
+        else reportGoogleAuthCallbackFailure('cleanup');
       }
       return { data: null, error: new Error('Google sign-in callback could not be processed') };
     } finally {
+      setGoogleOAuthExchangeInFlight(false);
       releaseAuthOperation(operation);
     }
   }
-
   async function clearPendingGoogleAuth(expectedAttemptId) {
     const current = googleAuthPendingRef.current;
     if (expectedAttemptId && current?.attemptId !== expectedAttemptId) return false;
@@ -685,8 +1049,130 @@ export function AuthProvider({ children }) {
     }
   }
 
+  async function cancelInterruptedGoogleOAuth() {
+    const operation = acquireAuthOperation('google-oauth-recovery-cancel');
+    if (!operation) return { error: busyError() };
+    try {
+      let stored = await readOAuthSessionGuard(AsyncStorage);
+      if (stored.status === 'error') {
+        const retried = await readOAuthSessionGuard(AsyncStorage);
+        if (retried.status === 'error') {
+          setGoogleOAuthGuardState(googleOAuthGuardRef.current, googleOAuthGuardRawRef.current, { required: true, unavailable: true });
+          return { error: new Error('OAuth verification storage remains unavailable') };
+        }
+        stored = retried;
+      }
+
+      const guard = stored.guard;
+      const cleanupEpoch = authEpochRef.current;
+      let currentSession;
+      try {
+        const result = await supabase.auth.getSession();
+        if (result?.error) throw result.error;
+        currentSession = result?.data?.session ?? null;
+      } catch {
+        setGoogleOAuthGuardState(guard, stored.raw, { required: true, unavailable: true });
+        return { error: new Error('The interrupted sign-in session could not be checked safely') };
+      }
+
+      const currentIdentity = currentSession
+        ? await verifyOAuthSessionWithAuthServer(currentSession)
+        : null;
+      if (currentSession && !currentIdentity) {
+        setGoogleOAuthGuardState(guard, stored.raw, { required: true, unavailable: true });
+        return { error: new Error('The interrupted sign-in session could not be verified safely') };
+      }
+      const isBoundSession = currentSession && (
+        oauthGuardMatchesSession(guard, currentSession) ||
+        (googleCandidateSessionRef.current &&
+          getSupabaseSessionId(googleCandidateSessionRef.current) === currentIdentity?.sessionId &&
+          googleCandidateSessionRef.current.user?.id === currentIdentity?.userId)
+      );
+      const isVerifiedBoundSession = stored.status === 'valid' && guard?.phase === 'verified' && isBoundSession;
+      if (currentSession && !isVerifiedBoundSession && !isBoundSession) {
+        setGoogleOAuthGuardState(guard, stored.raw, { required: true, unavailable: false });
+        return { error: new Error('The current session cannot be safely attributed to the interrupted sign-in') };
+      }
+      if (currentSession && isBoundSession && !isVerifiedBoundSession) {
+        try {
+          // Public signOut has no conditional session identity; re-read and
+          // re-verify immediately before invoking it, keeping the guard on any race.
+          const beforeSignOutResult = await supabase.auth.getSession();
+          const beforeSignOut = beforeSignOutResult?.error ? null : beforeSignOutResult?.data?.session ?? null;
+          if (cleanupEpoch !== authEpochRef.current || !beforeSignOut ||
+              getSupabaseSessionId(beforeSignOut) !== currentIdentity.sessionId ||
+              beforeSignOut.user?.id !== currentIdentity.userId) throw new Error('Session changed before cleanup');
+          const beforeSignOutIdentity = await verifyOAuthSessionWithAuthServer(beforeSignOut);
+          if (!beforeSignOutIdentity || cleanupEpoch !== authEpochRef.current ||
+              beforeSignOutIdentity.sessionId !== currentIdentity.sessionId ||
+              beforeSignOutIdentity.userId !== currentIdentity.userId) throw new Error('Session changed before cleanup');
+          const { error } = await supabase.auth.signOut({ scope: 'local' });
+          if (error) throw error;
+          const confirmed = await supabase.auth.getSession();
+          if (confirmed?.error || confirmed?.data?.session) throw new Error('Local session remains');
+          currentSession = null;
+        } catch {
+          setGoogleOAuthGuardState(guard, stored.raw, { required: true, unavailable: true });
+          return { error: new Error('The interrupted sign-in session could not be closed safely') };
+        }
+      }
+
+      if (cleanupEpoch !== authEpochRef.current) {
+        setGoogleOAuthGuardState(guard, stored.raw, { required: true, unavailable: false });
+        return { error: new Error('The session changed while OAuth quarantine was being resolved') };
+      }
+      if (stored.raw !== null) {
+        const cleared = await clearOAuthSessionGuardDurably(
+          AsyncStorage,
+          guard?.attemptId || null,
+          stored.raw
+        );
+        if (!cleared) {
+          setGoogleOAuthGuardState(guard, stored.raw, { required: true, unavailable: true });
+          return { error: new Error('OAuth verification state could not be cleared safely') };
+        }
+        // Guard removal is asynchronous too. Verify that the only session being
+        // released is still the same verified session, or that no session exists.
+        let afterClear;
+        try {
+          const result = await supabase.auth.getSession();
+          if (result?.error) throw result.error;
+          afterClear = result?.data?.session ?? null;
+        } catch { afterClear = undefined; }
+        const stableEmpty = afterClear === null && cleanupEpoch === authEpochRef.current;
+        let stableBound = false;
+        if (afterClear && cleanupEpoch === authEpochRef.current && currentIdentity &&
+            getSupabaseSessionId(afterClear) === currentIdentity.sessionId &&
+            afterClear.user?.id === currentIdentity.userId) {
+          const afterClearIdentity = await verifyOAuthSessionWithAuthServer(afterClear);
+          stableBound = Boolean(afterClearIdentity && cleanupEpoch === authEpochRef.current &&
+            afterClearIdentity.sessionId === currentIdentity.sessionId &&
+            afterClearIdentity.userId === currentIdentity.userId);
+        }
+        if (afterClear === undefined || (!stableEmpty && !stableBound) || cleanupEpoch !== authEpochRef.current) {
+          const restored = await createOAuthSessionGuardDurably(AsyncStorage, guard);
+          setGoogleOAuthGuardState(guard, restored.raw || stored.raw, { required: true, unavailable: !restored.ok });
+          return { error: new Error('OAuth quarantine resolution became ambiguous') };
+        }
+        if (stableBound) currentSession = afterClear;
+      }
+      clearGoogleOAuthGuardState();
+      setGoogleAuthVerificationPending(false);
+      googleAuthVerificationRef.current = false;
+      googleCandidateSessionRef.current = null;
+      if (googleAuthPendingRef.current?.attemptId) {
+        await clearPendingGoogleAuth(googleAuthPendingRef.current.attemptId);
+      }
+      sessionRef.current = currentSession;
+      setSession(currentSession);
+      return { error: null };
+    } finally {
+      releaseAuthOperation(operation);
+    }
+  }
   async function cancelGoogleSignIn() {
     if (!GOOGLE_AUTH_ENABLED) return { error: null, ignored: true };
+    if (googleOAuthQuarantineRef.current) return cancelInterruptedGoogleOAuth();
     const operation = acquireAuthOperation('google-oauth-cancel');
     if (!operation) return { error: busyError() };
     try {
@@ -977,9 +1463,13 @@ export function AuthProvider({ children }) {
   return (
     <AuthContext.Provider
       value={{
-        session: googleAuthVerificationPending ? null : session,
-        user: googleAuthVerificationPending ? null : session?.user ?? null,
+        session: !authBootstrapReadyRef.current || googleAuthVerificationPending || googleOAuthRecoveryRequired ? null : session,
+        user: !authBootstrapReadyRef.current || googleAuthVerificationPending || googleOAuthRecoveryRequired ? null : session?.user ?? null,
         googleAuthVerificationPending,
+        googleOAuthExchangeInFlight,
+        googleOAuthRecoveryRequired,
+        googleOAuthStorageUnavailable,
+        cancelInterruptedGoogleOAuth,
         loading,
         signIn,
         signUp,
@@ -1018,6 +1508,7 @@ export function isNormalAuthenticatedSession({
   recoveryStorageUnavailable,
   recoveryVerificationPending,
   googleAuthVerificationPending,
+  googleOAuthRecoveryRequired,
 }) {
   return Boolean(
     !loading &&
@@ -1026,7 +1517,8 @@ export function isNormalAuthenticatedSession({
     !recoveryInterrupted &&
     !recoveryStorageUnavailable &&
     !recoveryVerificationPending &&
-    !googleAuthVerificationPending
+    !googleAuthVerificationPending &&
+    !googleOAuthRecoveryRequired
   );
 }
 

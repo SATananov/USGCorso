@@ -22,6 +22,7 @@ import USGIntro3DDirect from './src/components/USGIntro3DDirect';
 import { AppControlProvider } from './src/app/AppControlContext';
 import { AuthProvider, isNormalAuthenticatedSession, isPasswordRecoveryUrl, useAuth } from './src/auth/AuthContext';
 import AuthGateway from './src/auth/AuthGateway';
+import AuthInterruptedOAuthScreen from './src/auth/AuthInterruptedOAuthScreen';
 import AuthSoftUniDemoScreen from './src/auth/AuthSoftUniDemoScreen';
 import USGDialog from './src/components/USGDialog';
 import AuthLoadingScreen from './src/auth/AuthLoadingScreen';
@@ -66,6 +67,8 @@ function AppContent() {
     recoveryInterrupted,
     recoveryStorageUnavailable,
     recoveryVerificationPending,
+    googleAuthVerificationPending,
+    googleOAuthExchangeInFlight,
     cancelInterruptedRecovery,
     handleGoogleAuthCallback,
     reportGoogleAuthCallbackFailure,
@@ -73,6 +76,9 @@ function AppContent() {
     cancelGoogleSignIn,
     googleAuthStorageUnavailable,
     googleAuthCallbackError,
+    googleOAuthRecoveryRequired,
+    googleOAuthStorageUnavailable,
+    cancelInterruptedGoogleOAuth,
   } = useAuth();
   const handledGoogleCallbackRef = useRef(null);
   const googleCallbackHandlerRef = useRef(handleGoogleAuthCallback);
@@ -104,7 +110,7 @@ function AppContent() {
     isPasswordRecoveryUrl(recoveryUrl) &&
     recoveryUrl !== completedRecoveryUrl;
   const recoveryQuarantined = Boolean(
-    loading || recoveryIdentity || recoveryInterrupted || recoveryStorageUnavailable || recoveryVerificationPending || isPasswordRecovery
+    loading || recoveryIdentity || recoveryInterrupted || recoveryStorageUnavailable || recoveryVerificationPending || googleOAuthRecoveryRequired || isPasswordRecovery
   );
   const normalAuthenticatedSession = isNormalAuthenticatedSession({
     session,
@@ -113,6 +119,7 @@ function AppContent() {
     recoveryInterrupted,
     recoveryStorageUnavailable,
     recoveryVerificationPending: recoveryVerificationPending || isPasswordRecovery,
+    googleOAuthRecoveryRequired,
   });
   const demoFloatingBottom = MAIN_TAB_ROUTES.includes(currentRouteName)
     ? getMainTabBarHeight(insets.bottom) + 8
@@ -313,6 +320,22 @@ function AppContent() {
       <AppControlProvider replayIntro={replayIntro} leaveGuestMode={leaveGuestMode}>
         <StatusBar style={isDark ? 'light' : 'dark'} />
         <AuthLoadingScreen />
+      </AppControlProvider>
+    );
+  }
+  if (googleOAuthRecoveryRequired) {
+    return googleOAuthExchangeInFlight ? (
+      <AppControlProvider replayIntro={replayIntro} leaveGuestMode={leaveGuestMode}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <AuthLoadingScreen />
+      </AppControlProvider>
+    ) : (
+      <AppControlProvider replayIntro={replayIntro} leaveGuestMode={leaveGuestMode}>
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <AuthInterruptedOAuthScreen
+          storageUnavailable={googleOAuthStorageUnavailable}
+          onCancel={cancelInterruptedGoogleOAuth}
+        />
       </AppControlProvider>
     );
   }

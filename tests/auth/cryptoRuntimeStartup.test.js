@@ -84,4 +84,60 @@ describe('application crypto startup ordering', () => {
     expect(mocks.getAppFactoryEvaluations()).toBe(1);
     expect(mocks.mockRegisterRootComponent).toHaveBeenCalledTimes(1);
   });
+  test('real adapter timeout releases App bootstrap and ignores a late native digest', async () => {
+    jest.useFakeTimers();
+    const previousCryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    const partialCrypto = { marker: 'partial-runtime' };
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, enumerable: true, writable: true, value: partialCrypto });
+
+    let finishDigest;
+    const mockRegisterRootComponent = jest.fn();
+    const mockAppComponent = jest.fn();
+    let mockAppFactoryEvaluations = 0;
+    jest.doMock('expo', () => ({ registerRootComponent: mockRegisterRootComponent }));
+    jest.doMock('../../App', () => {
+      mockAppFactoryEvaluations += 1;
+      return { __esModule: true, default: mockAppComponent };
+    });
+    jest.doMock('expo-crypto', () => ({
+      CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+      getRandomValues: jest.fn((view) => { view.fill(0x5a); return view; }),
+      digest: jest.fn(() => new Promise((resolve) => { finishDigest = resolve; })),
+    }));
+
+    try {
+      const adapter = require('../../src/lib/cryptoRuntimeAdapter');
+      require('../../index');
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(typeof finishDigest).toBe('function');
+      expect(mockAppFactoryEvaluations).toBe(0);
+      expect(mockRegisterRootComponent).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(adapter.CRYPTO_RUNTIME_INIT_TIMEOUT_MS);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(mockAppFactoryEvaluations).toBe(1);
+      expect(mockRegisterRootComponent).toHaveBeenCalledTimes(1);
+      expect(adapter.isSecureCryptoRuntimeReady()).toBe(false);
+
+      const sha256 = Uint8Array.from(
+        'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'.match(/../g),
+        (byte) => parseInt(byte, 16)
+      );
+      finishDigest(sha256.buffer);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(globalThis.crypto).toBe(partialCrypto);
+      expect(adapter.isSecureCryptoRuntimeReady()).toBe(false);
+      expect(mockAppFactoryEvaluations).toBe(1);
+      expect(mockRegisterRootComponent).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+      if (previousCryptoDescriptor) Object.defineProperty(globalThis, 'crypto', previousCryptoDescriptor);
+      else Reflect.deleteProperty(globalThis, 'crypto');
+    }
+  }, 10000);
 });

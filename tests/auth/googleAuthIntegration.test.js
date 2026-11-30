@@ -5,6 +5,7 @@ import { Linking } from 'react-native';
 import { AuthProvider, isNormalAuthenticatedSession, useAuth } from '../../src/auth/AuthContext';
 import { supabase } from '../../src/lib/supabase';
 import { createGoogleAuthAttemptId, GOOGLE_AUTH_PENDING_KEY } from '../../src/auth/googleAuth';
+import { createOAuthSessionGuard, guardWithSessionIdentity, GOOGLE_AUTH_SESSION_GUARD_KEY } from '../../src/auth/oauthSessionGuard';
 import { authCopy } from '../../src/auth/authCopy';
 
 jest.mock('../../src/lib/supabase', () => {
@@ -31,6 +32,12 @@ jest.mock('../../src/lib/supabase', () => {
     },
     setMockSession: (value) => { session = value; },
     emitAuthEvent: (event, value) => listener?.(event, value),
+    verifySupabaseAccessToken: jest.fn(async (token) => {
+      try {
+        const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+        return { id: payload.sub, email: payload.email };
+      } catch { return null; }
+    }),
   };
 });
 
@@ -46,12 +53,15 @@ jest.mock('../../src/auth/googleAuth', () => ({
   createGoogleAuthAttemptId: jest.fn(),
 }));
 
-const { emitAuthEvent, setMockSession } = jest.requireMock('../../src/lib/supabase');
+const { emitAuthEvent, setMockSession, verifySupabaseAccessToken } = jest.requireMock('../../src/lib/supabase');
 let attemptCounter = 0;
 
-function makeSession(id = 'google-user') {
+function makeSession(id = 'google-user', sessionId, tokenVersion = '0') {
+  const suffix = Buffer.from(id).toString('hex').padEnd(12, '0').slice(0, 12);
+  const binding = sessionId || `00000000-0000-4000-8000-${suffix}`;
+  const payload = Buffer.from(JSON.stringify({ sub: id, email: `${id}@example.test`, session_id: binding, token_version: tokenVersion })).toString('base64url');
   return {
-    access_token: `${id}-access`,
+    access_token: `header.${payload}.signature`,
     refresh_token: `${id}-refresh`,
     user: { id, email: `${id}@example.test` },
   };
@@ -76,6 +86,12 @@ describe('Google OAuth lifecycle through AuthProvider', () => {
     await AsyncStorage.clear();
     setMockSession(authSession);
     supabase.auth.getSession.mockImplementation(async () => ({ data: { session: authSession } }));
+    verifySupabaseAccessToken.mockReset().mockImplementation(async (token) => {
+      try {
+        const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+        return { id: payload.sub, email: payload.email };
+      } catch { return null; }
+    });
     supabase.auth.signInWithOAuth.mockReset();
     supabase.auth.exchangeCodeForSession.mockReset();
     supabase.auth.signInWithPassword.mockClear();
@@ -356,7 +372,7 @@ describe('Google OAuth lifecycle through AuthProvider', () => {
     expect(supabase.auth.exchangeCodeForSession).not.toHaveBeenCalled();
   });
 
-  test('rejects an exchange whose returned identity differs from AuthContext and preserves the current session', async () => {
+  test('rejects an exchange whose returned identity differs from AuthContext and quarantines unknown provenance', async () => {
     const { result } = await renderAuth();
     await act(async () => { await result.current.startGoogleSignIn(); });
     const pending = JSON.parse(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY));
@@ -374,7 +390,8 @@ describe('Google OAuth lifecycle through AuthProvider', () => {
     await act(async () => {
       expect((await result.current.handleGoogleAuthCallback(callbackFor(pending.attemptId))).error).toBeTruthy();
     });
-    expect(result.current.session.user.id).toBe('newer-authoritative-user');
+    expect(result.current.session).toBeNull();
+    expect(result.current.googleOAuthRecoveryRequired).toBe(true);
     expect(supabase.auth.signOut).not.toHaveBeenCalled();
   });
 
@@ -383,6 +400,9 @@ describe('Google OAuth lifecycle through AuthProvider', () => {
     await act(async () => { await result.current.startGoogleSignIn(); });
     const pending = JSON.parse(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY));
     const candidate = makeSession();
+    supabase.auth.getSession
+      .mockResolvedValueOnce({ data: { session: null } })
+      .mockResolvedValue({ data: { session: candidate } });
     let resolveExchange;
     supabase.auth.exchangeCodeForSession.mockImplementationOnce(() => new Promise((resolve) => {
       resolveExchange = () => {
@@ -404,9 +424,247 @@ describe('Google OAuth lifecycle through AuthProvider', () => {
       loading: false,
       googleAuthVerificationPending: result.current.googleAuthVerificationPending,
     })).toBe(false);
-    await act(async () => { resolveExchange(); await callback; });
+    let completion;
+    await act(async () => { resolveExchange(); completion = await callback; });
+    expect(completion.error).toBeNull();
     expect(result.current.googleAuthVerificationPending).toBe(false);
+    expect(result.current.googleOAuthRecoveryRequired).toBe(false);
     expect(result.current.session).toEqual(candidate);
+  });
+
+
+
+
+  test('session replacement before local signOut prevents cleanup', async () => {
+    const candidate = makeSession('guarded-user');
+    const replacement = makeSession('replacement-user');
+    const guard = guardWithSessionIdentity(
+      createOAuthSessionGuard('000000000000000000000000000000aa', Date.now()),
+      candidate
+    );
+    await AsyncStorage.setItem(GOOGLE_AUTH_SESSION_GUARD_KEY, JSON.stringify(guard));
+    setMockSession(candidate);
+    supabase.auth.getSession.mockResolvedValue({ data: { session: candidate } });
+    const { result } = await renderAuth();
+    const previousVerify = verifySupabaseAccessToken.getMockImplementation();
+    let enterVerify;
+    let releaseVerify;
+    const verificationStarted = new Promise((resolve) => { enterVerify = resolve; });
+    const verificationRelease = new Promise((resolve) => { releaseVerify = resolve; });
+    verifySupabaseAccessToken.mockImplementationOnce(async (token) => {
+      enterVerify();
+      await verificationRelease;
+      const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+      return { id: payload.sub, email: payload.email };
+    });
+    let response;
+    await act(async () => {
+      const cancel = result.current.cancelGoogleSignIn();
+      await verificationStarted;
+      setMockSession(replacement);
+      emitAuthEvent('SIGNED_IN', replacement);
+      releaseVerify();
+      response = await cancel;
+    });
+    verifySupabaseAccessToken.mockImplementation(previousVerify);
+    expect(response.error).toBeTruthy();
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+    expect(result.current.session).toBeNull();
+    expect(result.current.googleOAuthRecoveryRequired).toBe(true);
+    expect(await AsyncStorage.getItem(GOOGLE_AUTH_SESSION_GUARD_KEY)).toBe(JSON.stringify(guard));
+  });
+
+  test('session replacement during Auth server verification keeps the candidate quarantined', async () => {
+    const { result } = await renderAuth();
+    await act(async () => { await result.current.startGoogleSignIn(); });
+    const pending = JSON.parse(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY));
+    const candidate = makeSession('verified-candidate');
+    const replacement = makeSession('new-session');
+    supabase.auth.getSession
+      .mockResolvedValueOnce({ data: { session: null } })
+      .mockResolvedValue({ data: { session: replacement } });
+    supabase.auth.exchangeCodeForSession.mockImplementationOnce(async () => {
+      setMockSession(candidate);
+      emitAuthEvent('SIGNED_IN', candidate);
+      return { data: { session: candidate, user: candidate.user }, error: null };
+    });
+    const previousVerify = verifySupabaseAccessToken.getMockImplementation();
+    let enterVerify;
+    let releaseVerify;
+    const verificationStarted = new Promise((resolve) => { enterVerify = resolve; });
+    const verificationRelease = new Promise((resolve) => { releaseVerify = resolve; });
+    let first = true;
+    verifySupabaseAccessToken.mockImplementation(async (token) => {
+      if (first && token === candidate.access_token) {
+        first = false;
+        enterVerify();
+        await verificationRelease;
+      }
+      try {
+        const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+        return { id: payload.sub, email: payload.email };
+      } catch { return null; }
+    });
+    let completion;
+    await act(async () => {
+      const callback = result.current.handleGoogleAuthCallback(callbackFor(pending.attemptId));
+      await verificationStarted;
+      setMockSession(replacement);
+      emitAuthEvent('SIGNED_IN', replacement);
+      releaseVerify();
+      completion = await callback;
+    });
+    verifySupabaseAccessToken.mockImplementation(previousVerify);
+    expect(completion.error).toBeTruthy();
+    expect(result.current.session).toBeNull();
+    expect(result.current.googleOAuthRecoveryRequired).toBe(true);
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+    expect(await AsyncStorage.getItem('usgcorso.google-auth.session-guard.v1')).not.toBeNull();
+  });
+
+  test('session replacement during verified marker persistence keeps quarantine', async () => {
+    const { result } = await renderAuth();
+    await act(async () => { await result.current.startGoogleSignIn(); });
+    const pending = JSON.parse(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY));
+    const candidate = makeSession('bound-user');
+    const replacement = makeSession('replacement-user');
+    supabase.auth.getSession
+      .mockResolvedValueOnce({ data: { session: null } })
+      .mockResolvedValue({ data: { session: candidate } });
+    const originalSetItem = AsyncStorage.setItem;
+    let replaced = false;
+    AsyncStorage.setItem = async (key, value) => {
+      if (key === 'usgcorso.google-auth.session-guard.v1' && JSON.parse(value).phase === 'verified' && !replaced) {
+        replaced = true;
+        setMockSession(replacement);
+        emitAuthEvent('SIGNED_IN', replacement);
+      }
+      return originalSetItem(key, value);
+    };
+    supabase.auth.exchangeCodeForSession.mockImplementationOnce(async () => {
+      setMockSession(candidate);
+      emitAuthEvent('SIGNED_IN', candidate);
+      return { data: { session: candidate, user: candidate.user }, error: null };
+    });
+    let completion;
+    await act(async () => { completion = await result.current.handleGoogleAuthCallback(callbackFor(pending.attemptId)); });
+    expect(completion.error).toBeTruthy();
+    expect(result.current.session).toBeNull();
+    expect(result.current.googleOAuthRecoveryRequired).toBe(true);
+    expect(JSON.parse(await AsyncStorage.getItem('usgcorso.google-auth.session-guard.v1')).phase).toBe('verified');
+    AsyncStorage.setItem = originalSetItem;
+  });
+
+  test('session replacement during verified guard removal restores the marker and quarantine', async () => {
+    const { result } = await renderAuth();
+    await act(async () => { await result.current.startGoogleSignIn(); });
+    const pending = JSON.parse(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY));
+    const candidate = makeSession('bound-user');
+    const replacement = makeSession('replacement-user');
+    supabase.auth.getSession
+      .mockResolvedValueOnce({ data: { session: null } })
+      .mockResolvedValue({ data: { session: candidate } });
+    const originalRemove = AsyncStorage.removeItem;
+    let replaced = false;
+    AsyncStorage.removeItem = async (key) => {
+      if (key === 'usgcorso.google-auth.session-guard.v1' && !replaced) {
+        replaced = true;
+        setMockSession(replacement);
+        emitAuthEvent('SIGNED_IN', replacement);
+      }
+      return originalRemove(key);
+    };
+    supabase.auth.exchangeCodeForSession.mockImplementationOnce(async () => {
+      setMockSession(candidate);
+      emitAuthEvent('SIGNED_IN', candidate);
+      return { data: { session: candidate, user: candidate.user }, error: null };
+    });
+    let completion;
+    await act(async () => { completion = await result.current.handleGoogleAuthCallback(callbackFor(pending.attemptId)); });
+    expect(completion.error).toBeTruthy();
+    expect(result.current.session).toBeNull();
+    expect(result.current.googleOAuthRecoveryRequired).toBe(true);
+    expect(JSON.parse(await AsyncStorage.getItem('usgcorso.google-auth.session-guard.v1')).phase).toBe('verified');
+    AsyncStorage.removeItem = originalRemove;
+  });
+
+
+  test('guard removal failure after verified exchange leaves the durable marker quarantined', async () => {
+    const { result } = await renderAuth();
+    await act(async () => { await result.current.startGoogleSignIn(); });
+    const pending = JSON.parse(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY));
+    const candidate = makeSession('verified-user');
+    supabase.auth.getSession
+      .mockResolvedValueOnce({ data: { session: null } })
+      .mockResolvedValue({ data: { session: candidate } });
+    supabase.auth.exchangeCodeForSession.mockImplementationOnce(async () => {
+      setMockSession(candidate);
+      emitAuthEvent('SIGNED_IN', candidate);
+      return { data: { session: candidate, user: candidate.user }, error: null };
+    });
+    const originalRemove = AsyncStorage.removeItem;
+    let failGuardRemoval = true;
+    AsyncStorage.removeItem = async (key) => {
+      if (key === GOOGLE_AUTH_SESSION_GUARD_KEY && failGuardRemoval) {
+        failGuardRemoval = false;
+        throw new Error('storage removal failed');
+      }
+      return originalRemove(key);
+    };
+    let completion;
+    try {
+      await act(async () => { completion = await result.current.handleGoogleAuthCallback(callbackFor(pending.attemptId)); });
+    } finally {
+      AsyncStorage.removeItem = originalRemove;
+    }
+    const storedGuard = JSON.parse(await AsyncStorage.getItem(GOOGLE_AUTH_SESSION_GUARD_KEY));
+    expect(completion.error).toBeTruthy();
+    expect(storedGuard.phase).toBe('verified');
+    expect(result.current.session).toBeNull();
+    expect(result.current.googleOAuthRecoveryRequired).toBe(true);
+  });
+
+  test('accepts a legitimate token refresh that retains the bound session_id', async () => {
+    const { result } = await renderAuth();
+    await act(async () => { await result.current.startGoogleSignIn(); });
+    const pending = JSON.parse(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY));
+    const original = makeSession('google-user', '44444444-4444-4444-8444-444444444444', 'exchange');
+    const refreshed = makeSession('google-user', '44444444-4444-4444-8444-444444444444', 'refreshed');
+    supabase.auth.getSession
+      .mockResolvedValueOnce({ data: { session: null } })
+      .mockResolvedValue({ data: { session: refreshed } });
+    supabase.auth.exchangeCodeForSession.mockImplementationOnce(async () => {
+      setMockSession(refreshed);
+      emitAuthEvent('SIGNED_IN', refreshed);
+      return { data: { session: original, user: original.user }, error: null };
+    });
+    let response;
+    await act(async () => { response = await result.current.handleGoogleAuthCallback(callbackFor(pending.attemptId)); });
+    expect(response.error).toBeNull();
+    expect(result.current.session).toEqual(refreshed);
+    expect(await AsyncStorage.getItem('usgcorso.google-auth.session-guard.v1')).toBeNull();
+  });
+
+  test('keeps an ambiguous candidate quarantined when session_id cannot be verified', async () => {
+    const { result } = await renderAuth();
+    await act(async () => { await result.current.startGoogleSignIn(); });
+    const pending = JSON.parse(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY));
+    const ambiguous = { access_token: 'not-a-jwt', refresh_token: 'opaque', user: { id: 'ambiguous', email: 'ambiguous@example.test' } };
+    supabase.auth.getSession
+      .mockResolvedValueOnce({ data: { session: null } })
+      .mockResolvedValue({ data: { session: ambiguous } });
+    supabase.auth.exchangeCodeForSession.mockImplementationOnce(async () => {
+      setMockSession(ambiguous);
+      emitAuthEvent('SIGNED_IN', ambiguous);
+      return { data: { session: ambiguous, user: ambiguous.user }, error: null };
+    });
+    await act(async () => {
+      expect((await result.current.handleGoogleAuthCallback(callbackFor(pending.attemptId))).error).toBeTruthy();
+    });
+    expect(result.current.session).toBeNull();
+    expect(result.current.googleOAuthRecoveryRequired).toBe(true);
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+    expect(await AsyncStorage.getItem('usgcorso.google-auth.session-guard.v1')).not.toBeNull();
   });
 
   test('retains quarantine after candidate cleanup fails and allows a safe retry', async () => {
@@ -430,6 +688,11 @@ describe('Google OAuth lifecycle through AuthProvider', () => {
     expect(result.current.googleAuthVerificationPending).toBe(true);
     expect(result.current.session).toBeNull();
     expect(result.current.googleAuthCallbackError).toBe('cleanup');
+    supabase.auth.getSession
+      .mockResolvedValueOnce({ data: { session: candidate } })
+      .mockResolvedValueOnce({ data: { session: candidate } })
+      .mockResolvedValueOnce({ data: { session: null } })
+      .mockResolvedValueOnce({ data: { session: null } });
     await act(async () => { expect((await result.current.cancelGoogleSignIn()).error).toBeNull(); });
     expect(result.current.googleAuthVerificationPending).toBe(false);
     expect(await AsyncStorage.getItem(GOOGLE_AUTH_PENDING_KEY)).toBeNull();
