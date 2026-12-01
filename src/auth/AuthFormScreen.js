@@ -21,7 +21,6 @@ import { useTheme } from '../theme/ThemeContext';
 import { useAuth } from './AuthContext';
 import { authCopy } from './authCopy';
 import { getAuthErrorKey } from './authErrors';
-import AuthLanguageSelector from './AuthLanguageSelector';
 import {
   getPasswordRules,
   isEmailValid,
@@ -288,8 +287,6 @@ export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPasswor
           }}
           scrollEventThrottle={16}
         >
-          <AuthLanguageSelector />
-
           <View style={styles.card}>
               <Pressable onPress={onBack} disabled={authenticationBusy}>
               <Text style={styles.backText}>{"←  "}{copy.back}</Text>
@@ -305,41 +302,11 @@ export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPasswor
             </Text>
             <View style={styles.heroDivider} />
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={copy.googleSignIn}
-              accessibilityState={{ disabled: !googleAuthEnabled || authenticationBusy, busy: googleSubmitting }}
-              disabled={!googleAuthEnabled || authenticationBusy}
-              onPress={handleGoogleSignIn}
-              style={({ pressed }) => [
-                styles.googleButton,
-                pressed && googleAuthEnabled && styles.googleButtonPressed,
-                (!googleAuthEnabled || authenticationBusy) && styles.googleButtonDisabled,
-              ]}
-            >
-              <View style={styles.googleButtonContent}>
-                <Image source={require('../../assets/auth/google-signin-icon.png')} style={styles.googleLogo} accessible={false} />
-                <Text style={styles.googleButtonText}>
-                  {googleSubmitting ? copy.googleSignInOpening : googleAuthEnabled ? copy.googleSignIn : copy.googleSignInUnavailable}
-                </Text>
-              </View>
-            </Pressable>
-            {googleAuthPending || googleAuthStorageUnavailable ? (
-              <View style={styles.googlePending}>
-                <Text style={styles.googlePendingText}>
-                  {googleAuthStorageUnavailable ? copy.googleSignInCleanupError : copy.googleSignInWaiting}
-                </Text>
-                <Pressable onPress={handleCancelGoogleSignIn} disabled={googleSubmitting}>
-                  <Text style={styles.googleCancelText}>
-                    {googleAuthStorageUnavailable ? copy.googleSignInCleanupRetry : copy.googleSignInCancel}
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
 
             <Text style={styles.label}>{copy.email}</Text>
             <TextInput
               value={email}
+              accessibilityLabel={copy.email}
               ref={emailInputRef}
               onFocus={() => handleInputFocus(emailInputRef)}
               onChangeText={(value) => {
@@ -371,6 +338,7 @@ export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPasswor
             <View style={[styles.passwordRow, errors.password && styles.inputError]}>
               <TextInput
                 value={password}
+              accessibilityLabel={copy.password}
                 ref={passwordInputRef}
                 onFocus={() => { setPasswordFocused(true); handleInputFocus(passwordInputRef); }}
                 onBlur={() => setPasswordFocused(false)}
@@ -476,6 +444,7 @@ export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPasswor
                 >
                   <TextInput
                     value={confirmPassword}
+              accessibilityLabel={copy.confirmPassword}
                     ref={confirmInputRef}
                     onFocus={() => handleInputFocus(confirmInputRef)}
                     onChangeText={(value) => {
@@ -517,14 +486,56 @@ export default function AuthFormScreen({ mode, onBack, onSwitch, onForgotPasswor
                 label={isRegister ? copy.creatingAccount : copy.signingIn}
               />
             ) : (
-              <Pressable style={styles.primaryButton} onPress={handleSubmit} disabled={authenticationBusy}>
+              <Pressable testID="auth-primary-submit" style={styles.primaryButton} onPress={handleSubmit} disabled={authenticationBusy}>
                 <Text style={styles.primaryText}>
                   {isRegister ? copy.createAccount : copy.signIn}
                 </Text>
               </Pressable>
             )}
 
-            <View style={styles.switchRow}>
+            <View testID="auth-google-separator" style={styles.googleSeparatorRow}>
+              <View style={styles.googleSeparatorLine} />
+              <Text style={styles.googleSeparator}>{copy.googleSeparator}</Text>
+              <View style={styles.googleSeparatorLine} />
+            </View>
+            <Pressable
+              testID="auth-google-button"
+              accessibilityRole="button"
+              accessibilityLabel={googleAuthEnabled ? copy.googleSignIn : `${copy.googleSignIn}. ${copy.googleSignInComingSoon}`}
+              accessibilityState={{ disabled: !googleAuthEnabled || authenticationBusy, busy: googleSubmitting }}
+              disabled={!googleAuthEnabled || authenticationBusy}
+              onPress={handleGoogleSignIn}
+              style={({ pressed }) => [
+                styles.googleButton,
+                pressed && googleAuthEnabled && styles.googleButtonPressed,
+                (!googleAuthEnabled || authenticationBusy) && styles.googleButtonDisabled,
+              ]}
+            >
+              <View testID="auth-google-button-content" style={styles.googleButtonContent}>
+                <Image testID="auth-google-icon" source={require('../../assets/auth/google-signin-icon.png')} style={styles.googleLogo} accessible={false} />
+                <View style={styles.googleButtonCopy}>
+                  <Text style={styles.googleButtonText}>
+                    {googleSubmitting ? copy.googleSignInOpening : copy.googleSignIn}
+                  </Text>
+                  {!googleAuthEnabled ? (
+                    <Text style={styles.googleButtonStatus}>{copy.googleSignInComingSoon}</Text>
+                  ) : null}
+                </View>
+              </View>
+            </Pressable>
+            {googleAuthPending || googleAuthStorageUnavailable ? (
+              <View style={styles.googlePending}>
+                <Text style={styles.googlePendingText}>
+                  {googleAuthStorageUnavailable ? copy.googleSignInCleanupError : copy.googleSignInWaiting}
+                </Text>
+                <Pressable onPress={handleCancelGoogleSignIn} disabled={googleSubmitting}>
+                  <Text style={styles.googleCancelText}>
+                    {googleAuthStorageUnavailable ? copy.googleSignInCleanupRetry : copy.googleSignInCancel}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+            <View testID="auth-switch-row" style={styles.switchRow}>
               <Text style={styles.switchPrompt}>
                 {isRegister ? copy.haveAccount : copy.noAccount}
               </Text>
@@ -847,27 +858,17 @@ function createStyles(colors) {
       paddingHorizontal: 18,
       marginTop: 22,
     },
-    googleButton: {
-      minHeight: 48,
-      borderRadius: 8,
-      borderWidth: 1,
-      borderColor: '#747775',
-      backgroundColor: '#FFFFFF',
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingHorizontal: 16,
-      marginTop: 12,
-    },
-    googleButtonContent: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-    googleLogo: { width: 24, height: 24, marginRight: 12 },
-    googleButtonText: {
-      color: '#1F1F1F',
-      fontSize: 14,
-      fontWeight: '600',
-      textAlign: 'center',
-    },
+    googleSeparatorRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 16, marginBottom: 8 },
+    googleSeparatorLine: { flex: 1, height: 1, backgroundColor: colors.border },
+    googleSeparator: { color: colors.textMuted, fontSize: 11, fontWeight: '700' },
+    googleButton: { minHeight: 60, borderRadius: radius.md, borderWidth: 1, borderColor: colors.goldSoft, backgroundColor: colors.surfaceSoft, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+    googleButtonContent: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 },
+    googleLogo: { width: 28, height: 28, resizeMode: 'contain' },
+    googleButtonCopy: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+    googleButtonText: { color: colors.text, fontSize: 14, fontWeight: '700', textAlign: 'center' },
+    googleButtonStatus: { color: colors.textMuted, fontSize: 11, lineHeight: 16, textAlign: 'center', marginTop: 2 },
     googleButtonPressed: { opacity: 0.82 },
-    googleButtonDisabled: { opacity: 0.58 },
+    googleButtonDisabled: { borderColor: colors.border },
     googlePending: { alignItems: 'center', marginTop: 8 },
     googlePendingText: { color: colors.textSoft, fontSize: 11, textAlign: 'center', marginBottom: 6 },
     googleCancelText: { color: colors.gold, fontSize: 11, fontWeight: '800' },

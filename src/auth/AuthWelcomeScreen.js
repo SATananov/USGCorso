@@ -1,19 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
-import {
-  Pressable,
-  Image,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from 'react-native-safe-area-context';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import USGScrollHint from '../components/USGScrollHint';
-import USGBackToTop from '../components/USGBackToTop';
 import { useLanguage } from '../i18n/LanguageContext';
 import { radius, spacing } from '../styles/usgTheme';
 import { useTheme } from '../theme/ThemeContext';
@@ -22,451 +10,180 @@ import AuthLanguageSelector from './AuthLanguageSelector';
 import AuthWelcomeCarousel from './AuthWelcomeCarousel';
 
 const softUniLogo = require('../../assets/icons/softuni-mark-orange.png');
+const features = [
+  { icon: require('../../assets/icons/my-corso.png'), title: 'myCorsoFeature', body: 'myCorsoFeatureText' },
+  { icon: require('../../assets/icons/corso-friendly.png'), title: 'friendlyFeature', body: 'friendlyFeatureText' },
+  { icon: require('../../assets/icons/knowledge.png'), title: 'knowledgeFeature', body: 'knowledgeFeatureText' },
+  { icon: require('../../assets/icons/community.png'), title: 'communityFeature', body: 'communityFeatureText' },
+];
 
-
-const demoCopy = {
-  bg: {
-    accessibilityLabel: 'SoftUni Demo',
-    title: 'СофтУни',
-    subtitle: 'ИЗПИТНА ДЕМОНСТРАЦИЯ',
-  },
-  en: {
-    accessibilityLabel: 'SoftUni Demo',
-    title: 'SoftUni',
-    subtitle: 'EXAM DEMONSTRATION',
-  },
-  it: {
-    accessibilityLabel: 'SoftUni Demo',
-    title: 'SoftUni',
-    subtitle: 'DIMOSTRAZIONE D’ESAME',
-  },
-};
-
-
-export default function AuthWelcomeScreen({
-  onLogin,
-  onRegister,
-  onContinueGuest,
-  onAboutUSG,
-  onSoftUniDemo,
-}) {
+export default function AuthWelcomeScreen({ onLogin, onRegister, onContinueGuest, onAboutUSG, onSoftUniDemo }) {
   const { language } = useLanguage();
   const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const copy = authCopy[language] ?? authCopy.en;
-  const demo = demoCopy[language] ?? demoCopy.en;
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const [showScrollHint, setShowScrollHint] = useState(true);
   const scrollRef = useRef(null);
   const [showBackToTop, setShowBackToTop] = useState(false);
+  const singleColumn = width < 380 || fontScale > 1.15;
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <ScrollView
         ref={scrollRef}
-        contentContainerStyle={[
-          styles.content,
-          { paddingBottom: Math.max(insets.bottom, 16) + 28 },
-        ]}
+        testID="welcome-scroll-view"
+        contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 16) + 28 }]}
         showsVerticalScrollIndicator={false}
         onScroll={(event) => {
           const visible = event.nativeEvent.contentOffset.y > 220;
           setShowBackToTop((current) => current === visible ? current : visible);
-          if (event.nativeEvent.contentOffset.y > 24 && showScrollHint) {
-            setShowScrollHint(false);
-          }
         }}
         scrollEventThrottle={16}
       >
-        <AuthLanguageSelector />
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={demo.accessibilityLabel}
-          onPress={onSoftUniDemo}
-          style={styles.topDemoButton}
-        >
-          <View style={styles.demoHeaderRow}>
-            <View style={styles.softUniBrand}>
-              <Image source={softUniLogo} style={styles.softUniLogo} resizeMode="contain" />
-              <View style={styles.softUniBrandWords}>
-                <Text style={styles.softUniBrandText} numberOfLines={1}>Software</Text>
-                <Text style={styles.softUniBrandText} numberOfLines={1}>University</Text>
-              </View>
-            </View>
-            <View style={styles.demoMessage}>
-              <Text style={styles.topDemoTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>{demo.title}</Text>
-              <Text style={styles.topDemoSubtitle}>{demo.subtitle}</Text>
-            </View>
+        <View style={styles.identityHeader}>
+          <View style={styles.identityTopRow}>
+            <Text style={styles.brand}>{copy.brand}</Text>
+            <AuthLanguageSelector compact />
           </View>
-          <View style={styles.demoArrowBadge}>
-            <View style={styles.demoArrowLine} />
-            <View style={styles.demoArrowHeadGold} />
+          <View style={styles.identityCopy}>
+            <Text style={styles.title}>{copy.welcomeTitle}</Text>
+            <Text style={styles.tagline}>{copy.welcomeTagline}</Text>
+            <Text style={styles.body}>{copy.welcomeText}</Text>
           </View>
-        </Pressable>
+        </View>
 
         <AuthWelcomeCarousel colors={colors} />
 
-        <View style={styles.card}>
-          <Text style={styles.brand}>{copy.brand}</Text>
-          <Text style={styles.title}>{copy.welcomeTitle}</Text>
-          <Text style={styles.body}>{copy.welcomeText}</Text>
+        <View style={styles.featuresSection}>
+          <Text style={styles.sectionTitle}>{copy.featuresTitle}</Text>
+          <View style={[styles.featureGrid, singleColumn && styles.featureGridSingle]}>
+            {features.map((feature) => (
+              <View
+                key={feature.title}
+                accessible
+                accessibilityRole="summary"
+                accessibilityLabel={`${copy[feature.title]}: ${copy[feature.body]}`}
+                style={[styles.featureCard, singleColumn && styles.featureCardSingle]}
+              >
+                <Image source={feature.icon} style={styles.featureIcon} resizeMode="contain" accessible={false} />
+                <View style={styles.featureText}>
+                  <Text style={styles.featureTitle}>{copy[feature.title]}</Text>
+                  <Text style={styles.featureBody}>{copy[feature.body]}</Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        </View>
 
-          <Pressable style={styles.primaryButton} onPress={onLogin}>
-            <View style={styles.primaryIconRing}>
-              <View style={styles.loginArrowLine} />
-              <View style={styles.loginArrowHead} />
-            </View>
+        <View testID="welcome-actions-card" style={styles.actionsCard}>
+          <Pressable testID="welcome-login" accessibilityRole="button" style={styles.primaryButton} onPress={onLogin}>
+            <View style={styles.primaryIconRing}><View style={styles.loginArrowLine} /><View style={styles.loginArrowHead} /></View>
             <Text style={styles.primaryText}>{copy.signIn}</Text>
           </Pressable>
-
-          <Pressable style={styles.secondaryButton} onPress={onRegister}>
-            <View style={styles.secondaryIconRing}>
-              <View style={styles.plusHorizontal} />
-              <View style={styles.plusVertical} />
-            </View>
-            <Text style={styles.secondaryText}>
-              {copy.createAccount}
-            </Text>
+          <Pressable testID="welcome-register" accessibilityRole="button" style={styles.secondaryButton} onPress={onRegister}>
+            <View style={styles.secondaryIconRing}><View style={styles.plusHorizontal} /><View style={styles.plusVertical} /></View>
+            <Text style={styles.secondaryText}>{copy.createAccount}</Text>
           </Pressable>
-
-          <Pressable style={styles.aboutButton} onPress={onAboutUSG}>
-            <Text style={styles.aboutButtonText}>
-              {language === 'bg'
-                ? 'КАКВО Е USG?'
-                : language === 'it'
-                  ? 'CHE COS’È USG?'
-                  : 'WHAT IS USG?'}
-            </Text>
-            <Text style={styles.aboutArrow}>→</Text>
+          <Pressable testID="welcome-guest" accessibilityRole="button" style={styles.guestButton} onPress={onContinueGuest}>
+            <View style={styles.guestIconRing}><View style={styles.guestIconDiamond} /></View>
+            <Text style={styles.guestButtonText}>{copy.continueGuest}</Text>
           </Pressable>
-
-          <Text style={styles.aboutHint}>
-            {language === 'bg'
-              ? 'Научи идеята зад Unico Suo Genere™ преди да разгледаш платформата.'
-              : language === 'it'
-                ? 'Scopri l’idea dietro Unico Suo Genere™ prima di esplorare la piattaforma.'
-                : 'Learn the idea behind Unico Suo Genere™ before exploring the platform.'}
-          </Text>
-
-          <Pressable style={styles.guestButton} onPress={onContinueGuest}>
-            <View style={styles.guestIconRing}>
-              <View style={styles.guestIconDiamond} />
-            </View>
-            <Text
-              style={styles.guestButtonText}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.72}
-            >
-              {copy.continueGuest}
-            </Text>
-          </Pressable>
-
           <Text style={styles.guestHint}>{copy.guestHint}</Text>
         </View>
+
+        <Pressable
+          testID="welcome-softuni-demo"
+          accessibilityRole="button"
+          accessibilityLabel={copy.demoAccessibilityLabel}
+          onPress={onSoftUniDemo}
+          style={[styles.demoButton, styles.demoAfterActions]}
+        >
+          <Image source={softUniLogo} style={styles.softUniLogo} resizeMode="contain" accessible={false} />
+          <View style={styles.demoMessage}>
+            <Text style={styles.demoTitle}>{copy.demoTitle}</Text>
+            <Text style={styles.demoSubtitle}>{copy.demoSubtitle}</Text>
+          </View>
+          <Text style={styles.demoArrow} accessible={false}>→</Text>
+        </Pressable>
+
+        <View style={styles.aboutSection}>
+          <Pressable testID="welcome-about" accessibilityRole="button" style={styles.aboutButton} onPress={onAboutUSG}>
+            <Text style={styles.aboutButtonText}>{copy.whatIsUsg}</Text>
+            <Text style={styles.aboutArrow} accessible={false}>→</Text>
+          </Pressable>
+          <Text style={styles.aboutHint}>{copy.aboutHint}</Text>
+        </View>
+
+        {showBackToTop && (
+          <View style={styles.scrollTopRow}>
+            <Pressable
+              testID="welcome-scroll-to-top"
+              accessibilityRole="button"
+              accessibilityLabel={copy.scrollToTop}
+              onPress={() => scrollRef.current?.scrollTo({ y: 0, animated: true })}
+              style={styles.scrollTopButton}
+            >
+              <Text style={styles.scrollTopText} accessible={false}>↑</Text>
+            </Pressable>
+          </View>
+        )}
       </ScrollView>
-
-      <USGBackToTop
-        visible={showBackToTop}
-        language={language}
-        bottomOffset={76}
-        onPress={() => scrollRef.current?.scrollTo({ y: 0, animated: true })}
-      />
-
-      <USGScrollHint
-        visible={showScrollHint}
-        bottom={Math.max(insets.bottom, 16) + 8}
-      />
     </SafeAreaView>
   );
 }
 
 function createStyles(colors) {
-  const iconRing = {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  };
-
   return StyleSheet.create({
-    container: {
-      flex: 1,
-      backgroundColor: colors.background,
-    },
-    content: {
-      flexGrow: 1,
-      justifyContent: 'center',
-      padding: spacing.md,
-    },
-    card: {
-      borderRadius: radius.lg,
-      borderWidth: 1,
-      borderColor: colors.border,
-      backgroundColor: colors.surface,
-      padding: 28,
-    },
-    brand: {
-      color: colors.goldSoft,
-      fontSize: 10,
-      fontWeight: '700',
-      letterSpacing: 3,
-      textAlign: 'center',
-      marginBottom: 12,
-    },
-    title: {
-      color: colors.text,
-      fontSize: 28,
-      lineHeight: 34,
-      fontWeight: '700',
-      textAlign: 'center',
-    },
-    body: {
-      color: colors.textSoft,
-      fontSize: 13,
-      lineHeight: 21,
-      textAlign: 'center',
-      marginTop: 12,
-      marginBottom: 26,
-    },
-    primaryButton: {
-      minHeight: 50,
-      borderRadius: radius.md,
-      backgroundColor: colors.gold,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingHorizontal: 18,
-      gap: 10,
-    },
-    topDemoButton: {
-      backgroundColor: '#251B0D',
-      borderWidth: 2,
-      borderColor: colors.gold,
-      borderRadius: radius.md,
-      alignItems: 'center',
-      justifyContent: 'center',
-      alignSelf: 'stretch',
-      width: '100%',
-      paddingHorizontal: 12,
-      paddingVertical: 7,
-      marginBottom: 12,
-      minHeight: 92,
-    },
-    demoHeaderRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      alignSelf: 'center',
-      maxWidth: '100%',
-      gap: 10,
-    },
-    softUniBrand: {
-      width: 80,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    softUniLogo: {
-      width: 62,
-      height: 38,
-    },
-    softUniBrandWords: {
-      width: 80,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginTop: 1,
-    },
-    softUniBrandText: {
-      color: '#F59A16',
-      fontSize: 9,
-      lineHeight: 10,
-      fontWeight: '700',
-      textAlign: 'center',
-      includeFontPadding: false,
-    },
-    demoMessage: {
-      width: 150,
-      justifyContent: 'center',
-      alignItems: 'center',
-    },
-    topDemoTitle: {
-      color: colors.gold,
-      fontSize: 20,
-      lineHeight: 23,
-      fontWeight: '900',
-      letterSpacing: 0.1,
-      textAlign: 'center',
-    },
-    topDemoSubtitle: {
-      color: colors.gold,
-      fontSize: 10,
-      lineHeight: 14,
-      fontWeight: '800',
-      letterSpacing: 0.1,
-      marginTop: 2,
-      textAlign: 'center',
-    },
-    demoArrowBadge: {
-      width: 26,
-      height: 26,
-      borderRadius: 13,
-      borderWidth: 1,
-      borderColor: colors.gold,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginTop: 3,
-      backgroundColor: 'rgba(214, 176, 68, 0.08)',
-    },
-    demoArrowLine: {
-      width: 10,
-      height: 2,
-      borderRadius: 1,
-      backgroundColor: colors.gold,
-      marginLeft: -2,
-    },
-    demoArrowHeadGold: {
-      position: 'absolute',
-      right: 8,
-      width: 6,
-      height: 6,
-      borderTopWidth: 2,
-      borderRightWidth: 2,
-      borderColor: colors.gold,
-      transform: [{ rotate: '45deg' }],
-    },
-    primaryIconRing: {
-      ...iconRing,
-      borderColor: colors.background,
-    },
-    loginArrowLine: {
-      width: 9,
-      height: 2,
-      borderRadius: 1,
-      backgroundColor: colors.background,
-      marginLeft: -2,
-    },
-    loginArrowHead: {
-      position: 'absolute',
-      right: 5,
-      width: 6,
-      height: 6,
-      borderTopWidth: 2,
-      borderRightWidth: 2,
-      borderColor: colors.background,
-      transform: [{ rotate: '45deg' }],
-    },
-    primaryText: {
-      color: colors.background,
-      fontSize: 12,
-      fontWeight: '800',
-      letterSpacing: 1,
-    },
-    secondaryButton: {
-      minHeight: 50,
-      borderRadius: radius.md,
-      borderWidth: 1,
-      borderColor: colors.gold,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingHorizontal: 18,
-      marginTop: 12,
-      gap: 10,
-    },
-    secondaryIconRing: {
-      ...iconRing,
-      borderColor: colors.gold,
-    },
-    plusHorizontal: {
-      width: 9,
-      height: 1,
-      backgroundColor: colors.gold,
-    },
-    plusVertical: {
-      position: 'absolute',
-      width: 1,
-      height: 9,
-      backgroundColor: colors.gold,
-    },
-    secondaryText: {
-      color: colors.gold,
-      fontSize: 12,
-      fontWeight: '800',
-      letterSpacing: 1,
-    },
-    guestButton: {
-      minHeight: 52,
-      borderRadius: radius.md,
-      borderWidth: 1,
-      borderColor: colors.goldSoft,
-      backgroundColor: colors.surfaceSoft,
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingHorizontal: 54,
-      marginTop: 12,
-    },
-    guestIconRing: {
-      ...iconRing,
-      position: 'absolute',
-      left: 14,
-      borderColor: colors.gold,
-    },
-    guestIconDiamond: {
-      width: 7,
-      height: 7,
-      borderWidth: 1,
-      borderColor: colors.gold,
-      transform: [{ rotate: '45deg' }],
-    },
-    guestButtonText: {
-      color: colors.gold,
-      fontSize: 12,
-      fontWeight: '800',
-      letterSpacing: 0.7,
-      textAlign: 'center',
-      width: '100%',
-    },
-    aboutButton: {
-      minHeight: 50,
-      borderRadius: radius.md,
-      borderWidth: 1,
-      borderColor: colors.gold,
-      backgroundColor: colors.surface,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingHorizontal: 18,
-      marginTop: 18,
-      gap: 10,
-    },
-    aboutButtonText: {
-      color: colors.gold,
-      fontSize: 12,
-      fontWeight: '900',
-      letterSpacing: 0.9,
-      textAlign: 'center',
-    },
-    aboutArrow: {
-      color: colors.gold,
-      fontSize: 18,
-      fontWeight: '700',
-    },
-    aboutHint: {
-      color: colors.textMuted,
-      fontSize: 10,
-      lineHeight: 16,
-      textAlign: 'center',
-      marginTop: 8,
-    },
-    guestHint: {
-      color: colors.textMuted,
-      fontSize: 11,
-      lineHeight: 17,
-      textAlign: 'center',
-      marginTop: 9,
-    },
+    container: { flex: 1, backgroundColor: colors.background },
+    content: { flexGrow: 1, padding: spacing.md },
+    identityHeader: { paddingHorizontal: 4, paddingTop: 4 },
+    identityTopRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+    identityCopy: { flex: 1, minWidth: 0, alignSelf: 'stretch' },
+    brand: { color: colors.goldSoft, fontSize: 11, fontWeight: '800', letterSpacing: 2.5 },
+    title: { color: colors.text, fontSize: 26, lineHeight: 32, fontWeight: '800', marginTop: 4, textAlign: 'center' },
+    tagline: { color: colors.gold, fontSize: 14, lineHeight: 20, fontWeight: '700', marginTop: 4, textAlign: 'center' },
+    body: { color: colors.textSoft, fontSize: 13, lineHeight: 19, marginTop: 6, textAlign: 'center' },
+    featuresSection: { marginBottom: 14 },
+    sectionTitle: { color: colors.goldSoft, fontSize: 15, lineHeight: 21, fontWeight: '800', marginBottom: 8 },
+    featureGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+    featureGridSingle: { flexDirection: 'column' },
+    featureCard: { flexBasis: '48%', flexGrow: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 64, padding: 9, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+    featureCardSingle: { flexBasis: 'auto', width: '100%' },
+    featureIcon: { width: 27, height: 27 },
+    featureText: { flex: 1, minWidth: 0 },
+    featureTitle: { color: colors.gold, fontSize: 13, lineHeight: 18, fontWeight: '800' },
+    featureBody: { color: colors.textSoft, fontSize: 12, lineHeight: 16, marginTop: 1 },
+    actionsCard: { borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, padding: 14, marginBottom: 14 },
+    primaryButton: { minHeight: 50, borderRadius: radius.md, backgroundColor: colors.gold, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 18 },
+    primaryText: { color: colors.background, fontSize: 12, fontWeight: '800', letterSpacing: 1 },
+    primaryIconRing: { width: 24, height: 24, borderRadius: 12, borderWidth: 1, borderColor: colors.background, alignItems: 'center', justifyContent: 'center' },
+    loginArrowLine: { width: 9, height: 2, borderRadius: 1, backgroundColor: colors.background, marginLeft: -2 },
+    loginArrowHead: { position: 'absolute', right: 5, width: 6, height: 6, borderTopWidth: 2, borderRightWidth: 2, borderColor: colors.background, transform: [{ rotate: '45deg' }] },
+    secondaryButton: { minHeight: 50, borderRadius: radius.md, borderWidth: 1, borderColor: colors.gold, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18, marginTop: 8, gap: 10 },
+    secondaryText: { color: colors.gold, fontSize: 12, fontWeight: '800', letterSpacing: 1 },
+    secondaryIconRing: { width: 24, height: 24, borderRadius: 12, borderWidth: 1, borderColor: colors.gold, alignItems: 'center', justifyContent: 'center' },
+    plusHorizontal: { width: 9, height: 1, backgroundColor: colors.gold },
+    plusVertical: { position: 'absolute', width: 1, height: 9, backgroundColor: colors.gold },
+    guestButton: { minHeight: 52, borderRadius: radius.md, borderWidth: 1, borderColor: colors.goldSoft, backgroundColor: colors.surfaceSoft, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 54, marginTop: 8 },
+    guestButtonText: { color: colors.gold, fontSize: 12, fontWeight: '800', letterSpacing: 0.7, textAlign: 'center' },
+    guestIconRing: { width: 24, height: 24, borderRadius: 12, borderWidth: 1, borderColor: colors.gold, position: 'absolute', left: 14, alignItems: 'center', justifyContent: 'center' },
+    guestIconDiamond: { width: 7, height: 7, borderWidth: 1, borderColor: colors.gold, transform: [{ rotate: '45deg' }] },
+    guestHint: { color: colors.textMuted, fontSize: 11, lineHeight: 16, textAlign: 'center', marginTop: 7 },
+    demoButton: { minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 8, borderRadius: radius.md, borderWidth: 1.5, borderColor: colors.gold, backgroundColor: '#251B0D' },
+    demoAfterActions: { marginBottom: 0 },
+    softUniLogo: { width: 54, height: 34 },
+    demoMessage: { flex: 1, alignItems: 'flex-start' },
+    demoTitle: { color: colors.gold, fontSize: 16, lineHeight: 21, fontWeight: '900' },
+    demoSubtitle: { color: colors.gold, fontSize: 10, lineHeight: 15, fontWeight: '800', letterSpacing: 0.4, marginTop: 1 },
+    demoArrow: { color: colors.gold, fontSize: 22, fontWeight: '700', paddingHorizontal: 4 },
+    aboutSection: { marginTop: 16, marginBottom: 8 },
+    aboutButton: { minHeight: 48, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, flexDirection: 'row', gap: 8 },
+    aboutButtonText: { color: colors.gold, fontSize: 12, fontWeight: '900', letterSpacing: 0.7 },
+    aboutArrow: { color: colors.gold, fontSize: 18, fontWeight: '700' },
+    aboutHint: { color: colors.textMuted, fontSize: 11, lineHeight: 16, textAlign: 'center', marginTop: 6 },
+    scrollTopRow: { alignItems: 'flex-end', marginTop: 8, paddingRight: 2 },
+    scrollTopButton: { minWidth: 44, minHeight: 44, borderRadius: 22, borderWidth: 1, borderColor: colors.gold, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+    scrollTopText: { color: colors.gold, fontSize: 24, lineHeight: 28, fontWeight: '900' },
   });
 }
