@@ -12,6 +12,14 @@ This is the exam edition of an ongoing project, developed for the **SoftUni Reac
 
 **APK:** [Download USGCorso 1.0.1](https://github.com/SATananov/USGCorso/releases/download/softuni-v1.0.1/USGCorso_1.0.1_SoftUni.apk) · [Release page](https://github.com/SATananov/USGCorso/releases/tag/softuni-v1.0.1)
 
+**Copy APK link**
+
+Copy the link below and send it to your Android device.
+
+```
+https://github.com/SATananov/USGCorso/releases/download/softuni-v1.0.1/USGCorso_1.0.1_SoftUni.apk
+```
+
 ## Jump to
 
 Select a section to expand it. Select its title again to close it.
@@ -32,6 +40,14 @@ Supabase features require an internet connection. For full emulator setup, see [
 <a id="download-android-apk"></a>
 <details>
 <summary>Download Android APK</summary>
+
+**Scan to download**
+
+Scan the QR code with your Android phone to download the APK.
+
+<img src="docs/images/apk-download-qr.png" alt="Scan to download USGCorso APK" width="180" />
+
+
 
 The exam release is **USG Corso 1.0.1** (`com.usgcorso.mobile`, Android `versionCode` 6, EAS profile `examOta`).
 

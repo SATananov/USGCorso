@@ -30,6 +30,21 @@ For the full technology stack and official documentation links, see the [README 
 
 Download the official [USGCorso_1.0.1_SoftUni.apk](https://github.com/SATananov/USGCorso/releases/download/softuni-v1.0.1/USGCorso_1.0.1_SoftUni.apk) from the [GitHub release](https://github.com/SATananov/USGCorso/releases/tag/softuni-v1.0.1). Install it on an Android phone or emulator. The APK is not a Windows executable and runs without Metro.
 
+**Copy APK link**
+
+Copy the link below and send it to your Android device.
+
+```
+https://github.com/SATananov/USGCorso/releases/download/softuni-v1.0.1/USGCorso_1.0.1_SoftUni.apk
+```
+
+**Scan to download**
+
+Scan the QR code with your Android phone to download the APK.
+
+<img src="docs/images/apk-download-qr.png" alt="Scan to download USGCorso APK" width="180" />
+
+
 [↑ Back to top](#jump-to)
 
 ---
