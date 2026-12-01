@@ -12,7 +12,7 @@ This document outlines possible next steps for the ongoing USGCorso project. **P
 
 ## Current foundation
 
-The published exam version demonstrates real app navigation, Supabase authentication and personal content, community and Knowledge flows, place discovery, Google Maps, camera/image selection, Android notifications, OCR and on-device translation. The source also contains administration and professional-service functionality. **Implementation does not mean that every feature has been validated on every Android device.** For verified-device evidence and limitations, refer to the [README](README.md#development-status) and [Examiner Guide](EXAMINER_GUIDE.md).
+The published exam version demonstrates real app navigation, [Supabase](https://supabase.com/docs) authentication and personal content, community and Knowledge flows, place discovery, [Google Maps Platform](https://developers.google.com/maps/documentation/android-sdk), camera/image selection, Android notifications, [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) and [Google ML Kit](https://developers.google.com/ml-kit/language/translation) on-device translation. The source also contains administration and professional-service functionality. **Implementation does not mean that every feature has been validated on every Android device.** For verified-device evidence and limitations, refer to the [README](README.md#development-status) and [Examiner Guide](EXAMINER_GUIDE.md). Technology context: [React Native](https://reactnative.dev/) and [JavaScript](https://developer.mozilla.org/en-US/docs/Web/JavaScript), with [Expo](https://expo.dev/) and [React Navigation](https://reactnavigation.org/); [Supabase](https://supabase.com/docs) uses [PostgreSQL](https://www.postgresql.org/docs/). The 3D intro uses [Three.js](https://threejs.org/docs/). [TypeScript](https://www.typescriptlang.org/docs/) tooling is available.
 
 ## Planned development
 
@@ -28,7 +28,7 @@ The published exam version demonstrates real app navigation, Supabase authentica
 - Broaden editorially reviewed educational content, including breed history, responsible care and functional characteristics of the Cane Corso.
 - Improve provenance, editorial review and translations across Bulgarian, English and Italian.
 - Refine OCR quality and review workflows; machine recognition and translation should remain clearly distinguishable from verified source material.
-- Connect relevant educational content with the wider USG Cane Corso Platform without losing editorial independence.
+- Connect relevant educational content with the wider [USG Cane Corso Platform](https://usg-cane-corso-platform.com/) without losing editorial independence.
 
 ### 3. Community and responsible participation
 
@@ -51,7 +51,34 @@ The published exam version demonstrates real app navigation, Supabase authentica
 
 - Continue aligning the mobile experience with the USG cultural and educational platform.
 - Evaluate a future Google Play release only after native-build verification, privacy review, release preparation and adequate user testing.
-- Keep Expo/EAS delivery and compatible OTA updates separate from changes that require a new native Android build.
+- Keep [Expo](https://expo.dev/)/[EAS Build](https://docs.expo.dev/build/introduction/) delivery and compatible [EAS Update](https://docs.expo.dev/eas-update/introduction/) updates separate from changes that require a new native Android build.
+
+
+### 7. Account, backend and release foundations
+
+**Disabled experiment:** Google Authentication is present in source but disabled. Consider enabling it only after native crypto/runtime validation, safe existing-account migration, identity collision handling, recovery and secure account linking are tested. Do not treat it as available in Build 6.
+
+**Authentication proposals:**
+- Evaluate email ownership verification only after reviewing live Supabase settings and existing-account impact.
+- Plan an existing-account migration, account recovery, identity linking and account lifecycle handling.
+- Protect administrative accounts with least privilege and arrange private examiner access. Revoke or rotate any credentials previously exposed in public documentation.
+
+**Backend and privacy proposals:**
+- Verify live Supabase Row Level Security, grants, RPC permissions and Storage policies before describing them as deployed.
+- Review staged authorization SQL in disposable/staging environments; staged review scripts are not production controls.
+- Add privacy/data controls for profile visibility, photos, location, user content and account export/correction/deletion, with appropriate GDPR/legal review.
+
+**Application quality proposals:**
+- Expand automated coverage using [Jest](https://jestjs.io/docs/getting-started), while separately testing real devices and live-backend behavior.
+- Improve accessibility, performance, font scaling, keyboard handling and BG/EN/IT localization.
+- Improve OCR and translation workflows; label machine output and retain reviewed source content.
+
+**Distribution proposals:**
+- Keep stable and candidate [EAS Update](https://docs.expo.dev/eas-update/introduction/) branches/runtimes isolated and verify native-module availability before publication.
+- Document Android signing ownership, keystore recovery, app identity/versioning and release provenance before distribution changes.
+- Use controlled rollouts and a rollback plan; preserve Build 6.
+- Evaluate Google Play only after policy, privacy, production-environment and acceptance reviews. No approval or date is promised.
+- Consider future iOS only after platform-specific native capability and testing are planned.
 
 ## Guiding principles
 

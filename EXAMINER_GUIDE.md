@@ -18,7 +18,9 @@
 
 ## What is USGCorso?
 
-USGCorso is an Android app for Cane Corso owners and enthusiasts, built with React Native and Expo for the SoftUni exam. It uses Supabase for account-based features and includes native Android tools. It is part of the wider USG Cane Corso educational project.
+USGCorso is an Android app for Cane Corso owners and enthusiasts, built with [React Native](https://reactnative.dev/) and [Expo](https://expo.dev/) for [SoftUni](https://softuni.bg/). It uses [Supabase](https://supabase.com/docs) for account-based features and includes native Android tools. It is part of the wider USG Cane Corso educational project.
+
+For the full technology stack and official documentation links, see the [README technology section](README.md#technology).
 
 [↑ Back to top](#jump-to)
 
@@ -34,7 +36,7 @@ Download the official [USGCorso_1.0.1_SoftUni.apk](https://github.com/SATananov/
 
 ## Start the Application
 
-Open USG Corso and complete the 3D intro. Tap **Continue**, then choose **SoftUni Demo** on the welcome screen to see sections **01–06**. A signed-in demo user can open the floating **SOFTUNI** button. Supabase-backed features require internet access.
+Open USG Corso and complete the 3D intro. Tap **Continue**, then choose **SoftUni Demo** on the welcome screen to see sections **01–06**. A signed-in demo user can open the floating **SOFTUNI** button. [Supabase](https://supabase.com/docs)-backed features require internet access.
 
 [↑ Back to top](#jump-to)
 
@@ -50,19 +52,12 @@ The demonstration menu uses the normal login flow. Sections **01–05** cover th
 | 02 — Authentication and sessions | Welcome screen, registration/login and account controls | Sign in, restart the app to inspect persisted session, then sign out. Registration may require email confirmation. |
 | 03 — Data operations | My Corso and My Materials | With an exam user, create a disposable record, read it, edit, refresh, then delete only that test record. |
 | 04 — Forms and validation | Registration, Add Material, dog and place forms | Try invalid email/password and mismatched confirmation; inspect the My Corso switch, care date/selection controls, keyboard and safe-area behavior. |
-| 05 — Native features | Corso Friendly map/location, camera and image picker, OCR | Grant permissions when prompted; test on physical hardware where emulator support is limited. OCR and translation are additional checks. |
+| 05 — Native features | Corso Friendly map/location, [Expo Camera](https://docs.expo.dev/versions/latest/sdk/camera/), image picker and OCR | Grant permissions when prompted; test on physical hardware where emulator support is limited. OCR and [Google ML Kit](https://developers.google.com/ml-kit/language/translation) translation are additional checks. |
 | 06 — Build and presentation | README, GitHub repository and APK release | Inspect the distribution and project information. This is an extra presentation section, not an app feature. |
 
 ### Demo Accounts
 
-These dedicated accounts are temporary, for exam evaluation, and contain experimental data. Do not enter personal information. Sign out before switching accounts.
-
-| Role | Email | Password |
-| --- | --- | --- |
-| Regular user | `SoftUniUser@demo.com` | `SoftUniUser123!@#` |
-| Administrator | `SoftUniAdmin@demo.com` | `SoftUniAdmin123!@#` |
-
-Choose **SoftUni Demo** → **Test real sign in**, then enter the account details. The demo authenticates against Supabase; it does not bypass login. After the exam, disable the accounts and remove their public credentials. Rotating passwords is also recommended because Git history retains old versions.
+Temporary exam accounts use experimental data. Contact the project author privately for examiner access. Do not enter personal information.
 
 Guests can browse Knowledge and limited previews. Personal data and actions require a valid signed-in session; Admin screens also require the admin role. This guest behavior is intentional and differs from a literal requirement to show only authentication screens while signed out.
 
@@ -72,7 +67,7 @@ Guests can browse Knowledge and limited previews. Personal data and actions requ
 
 ## Android Studio / Emulator
 
-For the published APK, install Android Studio with Android SDK, Platform Tools (`adb`) and Android Emulator. In **Device Manager**, create and start a phone AVD with a compatible x86_64 image. After boot, download the APK above and drag it onto the emulator, or install from PowerShell:
+For the published APK, install [Android Studio](https://developer.android.com/studio) with Android SDK, Platform Tools (`adb`) and Android Emulator. In **Device Manager**, create and start a phone AVD with a compatible x86_64 image. After boot, download the APK above and drag it onto the emulator, or install from PowerShell:
 
 ```powershell
 adb devices -l
@@ -93,12 +88,13 @@ A source Development Build is different from the published APK. Build variants m
 
 ## Verified Features
 
-- The v1.0.1 APK signature, app version, JavaScript bundle and OCR models were checked.
-- On a Samsung Galaxy A13, standalone launch without Metro, navigation, sign-in, Google Maps and Knowledge were checked.
-- On 27 November 2026, an OTA test update was detected, accepted using **Update now**, and displayed a temporary Home label; a second update restored the clean Home screen. No new APK was installed.
+- The v1.0.1 APK signature, app version, JavaScript bundle and OCR models were checked. The public APK predates current-main Expo Crypto integration; it does not contain that later native module.
+- On a Samsung Galaxy A13, standalone launch without Metro, navigation, sign-in, [Google Maps Platform](https://developers.google.com/maps/documentation/android-sdk) and Knowledge were checked.
+- On 27 November 2026, a test OTA was applied and a subsequent OTA restored the clean Home screen without an APK install.
+- I confirmed the 1 December 2026 Welcome and Authentication OTA on my Samsung after increasing the rollout to 100%. Group 18db7115-c7ff-44e1-804f-51f4bb30b169; Android update 01a231cf-95b7-77a3-8c42-bf0a88c7f631.
 - The APK uses the original EAS signing certificate. Its SHA-256 is `21A060AA918CBB14242505817C6D57133C1355E9C927ED1A616BD82F67FAC667`.
 
-These checks do not establish that every screen, permission, backend operation, OCR result or device configuration passed acceptance testing. Use disposable test data during further evaluation.
+The isolated Build 6 OTA candidate passed 13 Jest suites and 73 tests; this is not current-main evidence or GitHub CI. These checks do not establish that every screen, permission, backend operation, OCR result or device configuration passed acceptance testing. Use disposable test data during further evaluation.
 
 [↑ Back to top](#jump-to)
 

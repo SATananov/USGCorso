@@ -6,44 +6,32 @@
 
 **SoftUni username:** `tanashi`
 
-USG Corso is an Android application for Cane Corso owners, enthusiasts and people who want reliable breed information in one place. Built with **React Native**, **Expo** and **Supabase**, it combines personal dog profiles, community content, educational materials, useful places and practical mobile tools.
+USG Corso is an Android application for Cane Corso owners, enthusiasts and people who want reliable breed information in one place. Built with [React Native](https://reactnative.dev/), [Expo](https://expo.dev/) and [Supabase](https://supabase.com/), it combines personal dog profiles, community content, educational materials, useful places and practical mobile tools.
 
 This is the exam edition of an ongoing project, developed for the **SoftUni React Native Regular Exam**. It is intended to grow into part of the [USG Cane Corso Platform](https://usg-cane-corso-platform.com/) — a cultural and educational initiative, not a dog-selling marketplace.
 
-## Examiner Quick Start
+**APK:** [Download USGCorso 1.0.1](https://github.com/SATananov/USGCorso/releases/download/softuni-v1.0.1/USGCorso_1.0.1_SoftUni.apk) · [Release page](https://github.com/SATananov/USGCorso/releases/tag/softuni-v1.0.1)
+
+## Jump to
+
+Select a section to expand it. Select its title again to close it.
+
+<a id="examiner-quick-start"></a>
+<details>
+<summary>Examiner Quick Start</summary>
 
 1. Download [USGCorso_1.0.1_SoftUni.apk](https://github.com/SATananov/USGCorso/releases/download/softuni-v1.0.1/USGCorso_1.0.1_SoftUni.apk) from the [official GitHub release](https://github.com/SATananov/USGCorso/releases/tag/softuni-v1.0.1).
 2. Install it on an Android phone or emulator and open **USG Corso**. The release APK runs without Metro.
 3. Complete the 3D intro and tap **Continue**. On the welcome screen, choose **SoftUni Demo** to open the 01–06 examiner menu. Signed-in demo users can reopen it with the floating **SOFTUNI** button.
-4. Choose a section to follow its walkthrough. Demo account details are below in [SoftUni Demonstration](#softuni-demonstration).
+4. Choose a section to follow its walkthrough. Examiner access details are in [SoftUni Demonstration](#softuni-demonstration).
 
 Supabase features require an internet connection. For full emulator setup, see [Android Studio — Setup & Run](#android-studio-setup-and-run) and the [Examiner Guide](EXAMINER_GUIDE.md).
 
-[↑ Back to top](#jump-to)
+</details>
 
----
-
-## Jump to
-
-- [Examiner Quick Start](#examiner-quick-start)
-- [Download Android APK](#download-android-apk)
-- [SoftUni Demonstration](#softuni-demonstration)
-- [Android Studio — Setup & Run](#android-studio-setup-and-run)
-- [OTA Updates](#ota-updates)
-- [Project Architecture](#project-architecture)
-- [SoftUni Requirements](#softuni-requirements)
-- [Functional Guide](#functional-guide)
-- [Main Features](#main-features)
-- [OCR & Translation](#ocr-and-translation)
-- [Technology](#technology)
-- [Automated Tests](#automated-tests)
-- [Git Branches and Releases](#git-branches-and-releases)
-- [Development Status](#development-status)
-- [Roadmap — future plans](ROADMAP.md)
-- [Examiner Guide](EXAMINER_GUIDE.md)
-- [Author](#author)
-
-## Download Android APK
+<a id="download-android-apk"></a>
+<details>
+<summary>Download Android APK</summary>
 
 The exam release is **USG Corso 1.0.1** (`com.usgcorso.mobile`, Android `versionCode` 6, EAS profile `examOta`).
 
@@ -55,11 +43,11 @@ The release URLs returned HTTP 200, and the APK downloaded from GitHub matched t
 
 **Build details:** The APK was built from source commit `9abdad6ba8a7a90cd4da46195dd03d62929a1ec0`. This is separate from later documentation changes on `main`. The release build used version `1.0.1` and version code `6`; the current source `app.json` says version code `5`, which the `examOta` profile overrides to `6`. `package.json` currently reports `1.0.0`.
 
-[↑ Back to top](#jump-to)
+</details>
 
----
-
-## SoftUni Demonstration
+<a id="softuni-demonstration"></a>
+<details>
+<summary>SoftUni Demonstration</summary>
 
 The demo menu groups the exam walkthrough into six sections. It uses the normal application sign-in flow and does not bypass authentication.
 
@@ -74,22 +62,17 @@ The demo menu groups the exam walkthrough into six sections. It uses the normal 
 
 The dedicated exam accounts are temporary and intended for evaluation only. They use experimental data; do not enter personal information. Sign out before switching accounts.
 
-| Role | Email | Password |
-| --- | --- | --- |
-| Regular user | `SoftUniUser@demo.com` | `SoftUniUser123!@#` |
-| Administrator | `SoftUniAdmin@demo.com` | `SoftUniAdmin123!@#` |
+Contact the project author privately for temporary examiner access. Use only disposable test data and sign out before switching accounts.
 
-To sign in, choose **SoftUni Demo** on the welcome screen, then **Test real sign in**, and enter an account above. After the exam, disable these accounts and remove their credentials from public documentation; password rotation is also recommended because Git history retains earlier versions.
+</details>
 
-[↑ Back to top](#jump-to)
-
----
-
-## Android Studio Setup and Run
+<a id="android-studio-setup-and-run"></a>
+<details>
+<summary>Android Studio Setup and Run</summary>
 
 ### Run the Published APK — Recommended for Examiners
 
-1. Install Android Studio with Android SDK, Platform Tools (`adb`) and Android Emulator.
+1. Install [Android Studio](https://developer.android.com/studio) with Android SDK, Platform Tools (`adb`) and Android Emulator.
 2. In **Device Manager**, create and start a phone AVD with a compatible x86_64 system image. Complete device setup and wait for boot.
 3. Download the official APK linked above.
 4. In PowerShell, confirm the emulator serial and boot state:
@@ -112,7 +95,7 @@ The release APK is standalone and needs no Metro server. Open **Continue**, then
 
 ### Run From Source — Development
 
-Requirements: Git, Node.js/npm, VS Code, Android Studio with SDK and Platform Tools, and a running Android emulator. From PowerShell:
+Requirements: [Git](https://git-scm.com/docs), [Node.js](https://nodejs.org/) and [npm](https://docs.npmjs.com/), [Visual Studio Code](https://code.visualstudio.com/docs), [Android Studio](https://developer.android.com/studio) with Android SDK and Platform Tools, and an Android emulator. From PowerShell:
 
 ```powershell
 git clone https://github.com/SATananov/USGCorso.git
@@ -128,31 +111,35 @@ Add the required local Supabase URL, publishable key and Android Maps API key to
 npx expo run:android
 ```
 
-Start the Metro development server in a separate terminal:
+Start the [Metro](https://metrobundler.dev/docs) development server in a separate terminal:
 
 ```powershell
 npx expo start --dev-client
 ```
 
-For a clean Metro cache, use `npx expo start --dev-client -c`. Open the Development Build on the emulator and connect it to Metro. Native module or dependency changes require a new Development Build. Expo Go does not include all native modules used by this project.
+For a clean Metro cache, use `npx expo start --dev-client -c`. Open the Development Build on the emulator and connect it to Metro. Native module or dependency changes require a new Development Build. [Expo Go](https://expo.dev/go) does not include all native modules used by this project.
 
 **Troubleshooting:** Confirm `adb devices -l` lists a fully booted device. If install reports `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, the installed app was signed differently; check for local data before considering removal. Maps builds require `GOOGLE_MAPS_ANDROID_API_KEY`. Supabase features need a valid `.env` and internet access.
 
-[↑ Back to top](#jump-to)
+</details>
 
----
+<a id="ota-updates"></a>
+<details>
+<summary>OTA Updates</summary>
 
-## OTA Updates
+**Stable release:** USG Corso 1.0.1 · Android versionCode 6 · com.usgcorso.mobile · runtime 1.0.1 · ota-preview channel and branch. This is the existing Build 6; no rebuild is implied.
 
-Over-the-air (OTA) updates can deliver compatible JavaScript and asset changes to an installed app without installing a new APK. Changes to native code, modules or Android permissions need a new native build. The v1.0.1 exam APK uses the `ota-preview` channel and runtime version `1.0.1`; this preview channel is not a public Google Play release.
+A visual [Expo Updates](https://docs.expo.dev/eas-update/introduction/) delivery was published 1 December 2026 on ota-preview. I increased the rollout from 10% to 100% and confirmed the new presentation on my Samsung Galaxy A13. Message: **USG Corso v1.0.1 - Welcome and Authentication Presentation**. Group ID: 18db7115-c7ff-44e1-804f-51f4bb30b169; Android update ID: 01a231cf-95b7-77a3-8c42-bf0a88c7f631. It refines Welcome/auth presentation; Google sign-in preview remains disabled.
 
-On 27 November 2026, a Samsung Galaxy A13 running the exam APK detected a test update, accepted it through **Update now**, and displayed the temporary Home label. A second OTA update restored the clean Home screen. Both updates were applied without installing a new APK.
+The public APK was built from source commit 9abdad6ba8a7a90cd4da46195dd03d62929a1ec0. The December 1 OTA was exported from an isolated checkout of `b2da46a` with compatible presentation changes; it is not an export of the full main branch. The historical bundle is not exactly reproducible from the available source snapshot. The application source tested on December 1 is 8afb36b29c4a97b52404e6382574bc7d0f7c75b6 and contains later [Expo Crypto](https://docs.expo.dev/versions/latest/sdk/crypto/) integration. Build 6 does not include that later native dependency, and Google sign-in remains disabled.
 
-[↑ Back to top](#jump-to)
+The isolated Build 6 OTA candidate passed 13 Jest suites and 73 tests, distinct from current-main results and the APK build. OTA delivers compatible JavaScript/assets; native modules and permissions require a compatible build. Verify native-module availability before publication.
 
----
+</details>
 
-## Project Architecture
+<a id="project-architecture"></a>
+<details>
+<summary>Project Architecture</summary>
 
 ### Navigation and access
 
@@ -188,11 +175,11 @@ flowchart TB
 
 The app opens with the 3D intro, then the welcome/auth gateway. Guests can browse Knowledge and see limited previews; personal features require a signed-in session. Admin stack screens additionally check the user's role. These client-side route checks do not replace backend authorization. Expo Updates deliver compatible JavaScript and assets; native changes require a new build.
 
-[↑ Back to top](#jump-to)
+</details>
 
----
-
-## SoftUni Requirements
+<a id="softuni-requirements"></a>
+<details>
+<summary>SoftUni Requirements</summary>
 
 The provided SoftUni exam specification assigns **100 points** to five technical areas. The examples below show where the implementation can be inspected; they are not a claim of a particular exam score.
 
@@ -206,11 +193,19 @@ The provided SoftUni exam specification assigns **100 points** to five technical
 
 The repository includes a [published APK](#download-android-apk), source setup instructions and this **Functional Guide**, as required for submission. The Git history also contains meaningful commits across multiple days. Section **06** of the in-app SoftUni Demo is a presentation aid, not an extra graded category.
 
-[↑ Back to top](#jump-to)
+</details>
 
----
+<a id="functional-guide"></a>
+<details>
+<summary>Functional Guide</summary>
 
-## Functional Guide
+### Application Category
+
+Lifestyle, education and community — Cane Corso care and breed knowledge.
+
+### Application Overview
+
+USG Corso brings personal dog profiles, care tools, educational materials and useful places into one Android application. It offers public breed information and authenticated personal and community features. The aim is to support responsible ownership and knowledge sharing, not animal sales.
 
 ### Navigation and access
 
@@ -220,7 +215,7 @@ Knowledge is public, and Community questions can be browsed publicly. Guests see
 
 ### Authentication and sessions
 
-Supabase Auth supports registration, sign-in/out, email confirmation and password recovery. Sessions persist through AsyncStorage with token refresh. Registration may require email confirmation before sign-in. A cold start restores a saved session; verify this behavior on the installed exam APK as part of evaluation.
+Supabase Auth supports registration, sign-in/out and password recovery. Session persistence uses [AsyncStorage](https://react-native-async-storage.github.io/2.0/) with token refresh. Email-confirmation behavior depends on live Supabase configuration and is not changed by this documentation update. A cold start restores an available saved session.
 
 ### Backend and CRUD
 
@@ -230,9 +225,9 @@ List-to-detail examples include Knowledge → `KnowledgePublicDetails` (`item`),
 
 ### Forms and errors
 
-Forms cover account access, dog profiles, materials, professional applications and place proposals. Registration validates **email** (required, valid format), **password** (at least six characters, upper/lowercase letters, a number and a special character), and **confirmation** (required and matching).
+Forms cover account access, dog profiles, materials, professional applications and place proposals. Registration validates **email** (required and email-shaped), **password** (at least six characters, uppercase/lowercase letters, a number and a special character), and **confirmation** (required and identical). Material forms require a title, enforce configured text limits, and require images for image-only material types.
 
-Beyond text fields, My Corso uses **switches** and the care screens use **date and selection controls**. The app uses safe-area layouts and keyboard-aware handling where needed, alongside loading, empty, error and success feedback. Try invalid registration input and a disposable material submission to inspect these states.
+Beyond text fields, My Corso uses **switches** and care screens use **date and selection controls**. Safe-area and keyboard-aware layouts are used on relevant forms. Auth initialization shows loading; auth/network failures display errors; empty lists show empty-state content; refresh/save actions expose progress and success or failure feedback. Network behavior depends on connectivity and Supabase availability.
 
 ### Native device features
 
@@ -249,11 +244,11 @@ Tesseract OCR can extract Bulgarian, English and Italian text from selected or c
 
 Guest browsing is intentional, but it does not meet the specification's literal *auth screens only when signed out* condition. That difference is disclosed for the examiner rather than presented as full compliance.
 
-[↑ Back to top](#jump-to)
+</details>
 
----
-
-## Main Features
+<a id="main-features"></a>
+<details>
+<summary>Main Features</summary>
 
 | Feature | What it does |
 | --- | --- |
@@ -269,35 +264,35 @@ Guest browsing is intentional, but it does not meet the specification's literal 
 | Events | Informational section screen; a live events directory is not implemented. |
 | Corso Match | Informational section screen; the planned lifestyle suitability feature is not implemented. |
 
-[↑ Back to top](#jump-to)
+</details>
 
----
-
-## OCR and Translation
+<a id="ocr-and-translation"></a>
+<details>
+<summary>OCR and Translation</summary>
 
 - The custom native Tesseract module is in `modules/usg-ocr/`; `src/ocr/ocrService.js` exposes OCR to the app. The service and OCR Test Lab apply a 25-second JavaScript timeout.
 - OCR supports Bulgarian (`bul`), English (`eng`) and Italian (`ita`). Results are local and require review; the Test Lab is diagnostic, not an accuracy guarantee.
 - The Android module in `modules/usg-translate/` uses Google ML Kit Translate. Knowledge details offer a manual on-device translation action for Bulgarian, English and Italian. Language models download when required; the current implementation requires Wi-Fi for downloads.
 - Translation is distinct from the older experimental Supabase translation queue in migration history. That migration is not evidence of a deployed cloud translator.
 
-[↑ Back to top](#jump-to)
+</details>
 
----
+<a id="technology"></a>
+<details>
+<summary>Technology</summary>
 
-## Technology
+- **App:** [React Native](https://reactnative.dev/), [Expo SDK 58](https://docs.expo.dev/), [JavaScript](https://developer.mozilla.org/en-US/docs/Web/JavaScript), [React Navigation](https://reactnavigation.org/); [TypeScript](https://www.typescriptlang.org/docs/) tooling is available; the app is primarily JavaScript.
+- **Backend:** [Supabase](https://supabase.com/docs) Auth, Database, Storage and Edge Functions, backed by [PostgreSQL](https://www.postgresql.org/docs/); [AsyncStorage](https://react-native-async-storage.github.io/2.0/) persists sessions.
+- **Android and device APIs:** [Expo Camera](https://docs.expo.dev/versions/latest/sdk/camera/), [Expo ImagePicker](https://docs.expo.dev/versions/latest/sdk/imagepicker/), [Expo Location](https://docs.expo.dev/versions/latest/sdk/location/), [Expo Notifications](https://docs.expo.dev/versions/latest/sdk/notifications/) and [Expo Updates](https://docs.expo.dev/eas-update/introduction/); [React Native Maps](https://github.com/react-native-maps/react-native-maps), [Google Maps Platform](https://developers.google.com/maps/documentation/android-sdk), [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) and [Google ML Kit](https://developers.google.com/ml-kit/language/translation).
+- **Build and graphics:** [EAS Build](https://docs.expo.dev/build/introduction/), [EAS Update](https://docs.expo.dev/eas-update/introduction/), [Expo Dev Client](https://docs.expo.dev/develop/development-builds/introduction/), [Expo GL](https://docs.expo.dev/versions/latest/sdk/gl-view/) and [Three.js](https://threejs.org/docs/).
 
-- **App:** React Native, Expo SDK 58, JavaScript, React Navigation, TypeScript tooling (the app is primarily JavaScript).
-- **Backend:** Supabase Auth, Database, Storage and Edge Functions; AsyncStorage for session persistence.
-- **Android and device APIs:** Expo Camera, Image Picker, Location, Notifications and Updates; React Native Maps with Google Maps; custom Expo modules for Tesseract OCR and ML Kit Translate.
-- **Build and graphics:** EAS Build, Expo Dev Client, Expo GL and Three.js.
+</details>
 
-[↑ Back to top](#jump-to)
+<a id="automated-tests"></a>
+<details>
+<summary>Automated Tests</summary>
 
----
-
-## Automated Tests
-
-The repository contains **11 Jest test suites with 52 passing tests** across the app's authentication, navigation, data/form and mobile demonstration paths. The test runner is configured in `jest.config.js` and `package.json`.
+The latest verified current-main local run (1 December 2026, HEAD 8afb36b29c4a97b52404e6382574bc7d0f7c75b6) reported **24/24 Jest suites and 186/186 tests passing** in 16.976 seconds; npx --no-install tsc --noEmit passed. A non-failing React act warning remains in KnowledgePublicList.js. This is local evidence, not GitHub CI or live backend verification. The earlier failed run inherited production environment settings; after restoring NODE_ENV=test and clearing OTA profile settings, all 186 tests passed. The runner is configured in jest.config.js and package.json.
 
 | Test area | What the source tests exercise |
 | --- | --- |
@@ -308,25 +303,26 @@ The repository contains **11 Jest test suites with 52 passing tests** across the
 | Mobile/OCR | Picker options, permission denial, crop cancellation and OCR invocation boundaries using mocks. |
 | SoftUni Demo | Six demonstration groups, accordion controls and routing to real app/authentication flows. |
 
-Run from the repository root after installing Node.js:
+Run from the repository root with [Node.js](https://nodejs.org/) and [npm](https://docs.npmjs.com/) installed:
 
 ```powershell
 npm ci
-npm test
-npx tsc --noEmit
+$env:NODE_ENV = "test"
+Remove-Item Env:EAS_BUILD_PROFILE -ErrorAction SilentlyContinue
+Remove-Item Env:EXPO_NO_DOTENV -ErrorAction SilentlyContinue
+npm test -- --roots tests --testMatch '**/*.test.js' --no-cache
+npx --no-install tsc --noEmit
 ```
 
-`npm test` uses **Jest / jest-expo** with in-band execution. The full suite description is in [`tests/README.md`](tests/README.md). Separate Python checks under `tests/arena/` are **not** part of the Jest command.
-
-**Latest local test results (27 November 2026):** the Windows PowerShell run of `npm test` reported **11/11 suites passed** and **52/52 tests passed** (13.397 seconds). `npx tsc --noEmit` completed without displaying errors. Parameterized `test.each` checks account for the difference between test declarations and executed test cases. These results were reported from the local project; they are not a GitHub CI run.
+`npm test` uses [**Jest**](https://jestjs.io/docs/getting-started) / jest-expo with in-band execution. The full suite description is in [`tests/README.md`](tests/README.md). Separate Python checks under `tests/arena/` are **not** part of the Jest command.
 
 **Test scope:** the Jest cases mock Supabase calls, authentication events and relevant native operations. They verify application logic and UI handling, not a live Supabase environment, physical Android permissions, actual OCR accuracy or a full APK acceptance test. For device evidence, see [Verified on device](#development-status).
 
-[↑ Back to top](#jump-to)
+</details>
 
----
-
-## Git Branches and Releases
+<a id="git-branches-and-releases"></a>
+<details>
+<summary>Git Branches and Releases</summary>
 
 The repository uses one main development line and separate branches for OTA and exam-release preparation. Branches are source-control workstreams; they are not separate Android apps.
 
@@ -343,13 +339,13 @@ The repository uses one main development line and separate branches for OTA and 
 
 **Source and release distinction:** the v1.0.1 APK was built from application source commit [`9abdad6`](https://github.com/SATananov/USGCorso/commit/9abdad6ba8a7a90cd4da46195dd03d62929a1ec0). The `softuni-v1.0.1` Git tag points to the subsequent release-documentation commit [`805d204`](https://github.com/SATananov/USGCorso/commit/805d20454d32cace9d9e59f1d971868adf03a9c4). Later README and Roadmap commits do not change the published APK.
 
-**OTA is different from Git:** `ota-preview` is an **Expo Updates channel**, not a branch or tag. The exam APK was built with the `examOta` EAS profile and uses runtime `1.0.1` for compatible JavaScript/asset updates. Native changes still require a new Android build. See [OTA Updates](#ota-updates) and [Download Android APK](#download-android-apk).
+**OTA is different from Git:** `ota-preview` is an **Expo Updates channel** mapped to an EAS update branch also named `ota-preview`. Neither is a Git branch or tag. The exam APK was built with the `examOta` EAS profile and uses runtime `1.0.1` for compatible JavaScript/asset updates. Native changes still require a new Android build. See [OTA Updates](#ota-updates) and [Download Android APK](#download-android-apk).
 
-[↑ Back to top](#jump-to)
+</details>
 
----
-
-## Development Status
+<a id="development-status"></a>
+<details>
+<summary>Development Status</summary>
 
 The status below distinguishes features present in source code from what has been checked on the signed Android exam build.
 
@@ -359,25 +355,25 @@ Authentication and session persistence, the nine-tab app, Supabase-backed person
 
 ### Verified on device
 
-The signed v1.0.1 APK signature, version, JavaScript bundle and OCR models were checked. On a Samsung Galaxy A13, standalone launch without Metro, navigation, sign-in, Google Maps and Knowledge were checked. OTA delivery and restoration of the clean Home screen were also confirmed on that device on 27 November 2026. These checks do not cover every feature or a full acceptance pass. The published release and APK checksums are documented above.
+The signed v1.0.1 APK signature, version, JavaScript bundle and OCR models were checked. On a Samsung Galaxy A13, standalone launch without Metro, navigation, sign-in, Google Maps and Knowledge were checked. OTA delivery and restoration of the clean Home screen were also confirmed on that device on 27 November 2026. On 1 December 2026, I also confirmed the new Welcome and authentication presentation on the Samsung after OTA delivery. These checks do not cover every feature or a full acceptance pass. The published release and APK checksums are documented above.
 
 ### Still in development
 
-Planned or incomplete work includes a live Events directory, full Corso Match logic, broader community interaction and services coverage, deeper backend privacy controls, broader editorial review and translation coverage, and integration with the wider USG platform. OCR accuracy can vary on complex documents. Local care notifications are not a remote push notification system. Google Play publication has not occurred. See [ROADMAP.md](ROADMAP.md) for future directions; planned features are not part of the published exam APK.
+Planned or incomplete work includes a live Events directory, full Corso Match logic, broader community interaction and services coverage, deeper backend privacy controls, broader editorial review and translation coverage, and integration with the wider USG platform. OCR accuracy can vary on complex documents. Local care notifications are not a remote push notification system. [Google Play](https://play.google.com/console/about/) publication has not occurred. See [ROADMAP.md](ROADMAP.md) for future directions; planned features are not part of the published exam APK.
 
-[↑ Back to top](#jump-to)
+</details>
 
----
-
-## About USG
+<a id="about-us"></a>
+<details>
+<summary>About USG</summary>
 
 **USG — Unico Suo Genere™** is a cultural and educational Cane Corso project built around knowledge, history, responsibility and respect for the breed. USGCorso is not a dog-selling marketplace.
 
-[↑ Back to top](#jump-to)
+</details>
 
----
-
-## Links
+<a id="links"></a>
+<details>
+<summary>Links</summary>
 
 - [USGCorso repository](https://github.com/SATananov/USGCorso)
 - [Official SoftUni exam APK](https://github.com/SATananov/USGCorso/releases/tag/softuni-v1.0.1)
@@ -386,11 +382,11 @@ Planned or incomplete work includes a live Events directory, full Corso Match lo
 - [Project Roadmap](ROADMAP.md)
 - [Automated Test Guide](tests/README.md)
 
-[↑ Back to top](#jump-to)
+</details>
 
----
-
-## Author
+<a id="author"></a>
+<details>
+<summary>Author</summary>
 
 **Stefan Tananov**
 
@@ -399,3 +395,5 @@ SoftUni username: `tanashi`
 **USG — Unico Suo Genere™**
 
 © 2026 Stefan Tananov · USG. The repository also contains third-party software and license notices; see [LICENSE](LICENSE).
+
+</details>
