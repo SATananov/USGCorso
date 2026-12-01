@@ -20,6 +20,12 @@ Copy the link below and send it to your Android device.
 https://github.com/SATananov/USGCorso/releases/download/softuni-v1.0.1/USGCorso_1.0.1_SoftUni.apk
 ```
 
+**Scan to download**
+
+Scan the QR code with your Android phone to download USG Corso directly.
+
+<img src="docs/images/apk-download-qr.png" alt="Scan to download USGCorso APK" width="140" />
+
 ## Jump to
 
 Select a section to expand it. Select its title again to close it.
@@ -40,12 +46,6 @@ Supabase features require an internet connection. For full emulator setup, see [
 <a id="download-android-apk"></a>
 <details>
 <summary>Download Android APK</summary>
-
-**Scan to download**
-
-Scan the QR code with your Android phone to download the APK.
-
-<img src="docs/images/apk-download-qr.png" alt="Scan to download USGCorso APK" width="180" />
 
 
 
