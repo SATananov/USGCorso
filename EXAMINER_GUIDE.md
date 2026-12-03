@@ -4,6 +4,15 @@
 
 **Author:** Stefan Tananov · **SoftUni username:** `tanashi`
 
+> [!NOTE]
+> **SoftUni Exam Demonstration**
+>
+> A dedicated SoftUni Demonstration was developed specifically for the exam, following the required assessment categories and using the application's real authentication and protected functionality.
+>
+> Guest access is an intentional design choice for the future public application, allowing access to educational content without registration.
+>
+> This differs from the specification's literal signed-out navigation requirement.
+
 ## Jump to
 
 - [What is USGCorso?](#what-is-usgcorso)

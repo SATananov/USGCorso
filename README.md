@@ -26,6 +26,15 @@ Scan the QR code with your Android phone to download USG Corso directly.
 
 <img src="docs/images/apk-download-qr.png" alt="Scan to download USGCorso APK" width="140" />
 
+> [!NOTE]
+> **SoftUni Exam Demonstration**
+>
+> A dedicated SoftUni Demonstration was developed specifically for the exam, following the required assessment categories and using the application's real authentication and protected functionality.
+>
+> Guest access is an intentional design choice for the future public application, allowing access to educational content without registration.
+>
+> This differs from the specification's literal signed-out navigation requirement.
+
 ## Jump to
 
 Select a section to expand it. Select its title again to close it.
@@ -258,7 +267,7 @@ Tesseract OCR can extract Bulgarian, English and Italian text from selected or c
 3. Open an item for details; create or edit a disposable record using a validated form.
 4. Refresh the list to see server data, then delete the test record where the flow permits it.
 
-Guest browsing is intentional, but it does not meet the specification's literal *auth screens only when signed out* condition. That difference is disclosed for the examiner rather than presented as full compliance.
+Guest access and the dedicated exam walkthrough are explained in the introductory note above.
 
 </details>
 
