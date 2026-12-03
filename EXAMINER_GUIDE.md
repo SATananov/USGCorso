@@ -81,7 +81,16 @@ The demonstration menu uses the normal login flow. Sections **01–05** cover th
 
 ### Demo Accounts
 
-Temporary exam accounts use experimental data. Contact the project author privately for examiner access. Do not enter personal information.
+| Account | Email | Password |
+| --- | --- | --- |
+| Demo User | `SoftUniUser@demo.com` | `SoftUniUser123!@#` |
+| Demo Administrator | `SoftUniAdmin@demo.com` | Available privately from the author |
+
+Both accounts were created specifically for SoftUni exam evaluation and contain test data only.
+
+The Demo User account provides access to the regular authenticated application features. The Demo Administrator account allows evaluation of administration and moderation functionality.
+
+Please use temporary records when testing create, edit and delete operations. These accounts are intended for exam evaluation and will be retired after the exam.
 
 Guests can browse Knowledge and limited previews. Personal data and actions require a valid signed-in session; Admin screens also require the admin role. This guest behavior is intentional and differs from a literal requirement to show only authentication screens while signed out.
 

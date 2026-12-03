@@ -35,6 +35,19 @@ Scan the QR code with your Android phone to download USG Corso directly.
 >
 > This differs from the specification's literal signed-out navigation requirement.
 
+## SoftUni Demo Accounts
+
+| Account | Email | Password |
+| --- | --- | --- |
+| Demo User | `SoftUniUser@demo.com` | `SoftUniUser123!@#` |
+| Demo Administrator | `SoftUniAdmin@demo.com` | Available privately from the author |
+
+Both accounts were created specifically for SoftUni exam evaluation and contain test data only.
+
+The Demo User account provides access to the regular authenticated application features. The Demo Administrator account allows evaluation of administration and moderation functionality.
+
+Please use temporary records when testing create, edit and delete operations. These accounts are intended for exam evaluation and will be retired after the exam.
+
 ## Jump to
 
 Select a section to expand it. Select its title again to close it.
